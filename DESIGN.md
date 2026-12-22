@@ -1,0 +1,82 @@
+# Core architecture
+
+## 1. Dependency boundary
+
+Downstream application -> public library -> algorithms/model contracts/diffusion/utility primitives -> JAX ecosystem.
+
+The reverse dependency is prohibited. The core accepts observations and training batches, computes actions and updates, and returns state/metrics. It does not instantiate, reset or step an environment; collect episodes; determine total training duration; select task rewards; choose benchmark seeds; evaluate policies; run sweeps; plot or send logs to experiment services. An app is free to use any simulator, environment adapter, replay source or training policy compatible with the contracts.
+
+No mandatory Gymnasium or simulator dependency. A neutral action/observation specification is preferable. Optional external interoperability belongs outside the mandatory core and is deferred unless requested. Generic pure numerical GAE, replay/rollout storage, normalizers, Bellman targets and return diagnostics are legitimate reusable components. The library may schedule updates intrinsic to an algorithm (actor/critic delay, target updates, optimizer schedule) from a supplied update counter; no environment-specific training schedule. Baselines belong to independent downstream projects.
+
+## 2. Proposed logical package structure
+
+Working import name: diffusion_rl (owner can rename). Actual folders may differ if a simpler extraction preserves source parity.
+
+| Module | Responsibility |
+|---|---|
+| algorithms | DPMD, DPPO, DACER, QVPO, QSM, SDAC, iDEM and their typed algorithm states |
+| diffusion | Continuous noising, schedules, reverse samplers, parameterization, transition probability helpers |
+| networks | MLP, residual MLP, Simba, BroNet; later conditional U-Net/transformer; registry/factories and compatible custom modules |
+| models | Role-specific denoiser/conditioner, time embedding, critic/value heads, state/optimizer wrappers |
+| actions | Neutral space specifications, continuous mappings; optional validated discrete codecs (not implemented by default) |
+| config | Typed validated algorithm, diffusion, model, optimizer and action configurations |
+| data | Off-policy and on-policy batch contracts, generic replay and rollout storage, optional normalization |
+| functional | Shared numerical operations, losses, GAE, minibatches, target updates, schedules |
+| serialization | Complete learner-state and configuration checkpoints, version metadata |
+| tests | Core unit and synthetic integration tests only, outside installed package if cleanest |
+
+No benchmark-specific code or presets in repository initial implementation; no conventional baseline code. Source names/layout can be retained if they already fit. Do not create empty modules just to imitate the table.
+
+## 3. Conceptual public interface (not a committed API)
+
+- Initialize from observation/action specifications, algorithm configuration, injected model factories or registered architectures, and RNG/seed. No environment object is required.
+- Sample from observations; return continuous actions and algorithm-specific sampling metadata (e.g. DPPO chain), plus explicit updated RNG/state where appropriate. Do not equate best-of-N evaluation with truly deterministic sampling.
+- Update from supplied transition minibatches (off-policy) or rollout batches (on-policy), and an explicit or internally maintained update counter. Return updated state and numerical metrics. No recording or side-effecting logging required.
+- Serialize/restore state and config. Include full learner state and any necessary module definitions or stable reconstructible identifiers; custom user modules may need user-provided reconstruction.
+- Declare capabilities: supported action type, observation shape, allowed output parameterization/sampler, required batch fields, critic roles and gradient requirements. Invalid combination errors should explain why.
+- Preserve upstream agent facade initially if efficient, but expose clear documented state and reproducible functional internals. JAX keys must be split/consumed correctly; JIT static options and expected recompilation must be documented.
+
+## 4. Data contracts
+
+First version: single-agent, fixed-dimensional numerical vector observations, bounded continuous vector actions; arbitrary batch sizes within compiled shape constraints. Preserve observation/action dtype and shape deliberately (float32 default for numerical models). Structured/image observations, sequence actions, multi-agent and hybrid spaces are future work, not implied by offering a transformer or U-Net.
+
+Off-policy transitions: observations, executed normalized continuous actions in the same coordinates as the critic and policy, rewards, next observations, terminated and truncated flags (or an explicit validated bootstrap mask), optional metadata required by a specific method. Document one-step bootstrapping and time-limit handling; terminal and truncation should not be conflated. Allow external batches without forcing the provided buffer.
+
+On-policy rollouts: ordered time and batch axes, actions, rewards, observations, next observations, terminated, truncated, policy provenance and per-method extras. DPPO requires sampled denoising chains and behavior-policy transition likelihoods or an immutable behavior snapshot permitting recomputation. Preserve collection-time identity, avoid using an already updated actor for old likelihoods. GAE and bootstrap must use correct final observations. Rollout dimensional values can be derived from actual input instead of hardcoding environment count, while static compile settings may still be required.
+
+If discrete compatibility is later approved, return/store original latent continuous sample and actual executable action separately; do not reconstruct latent samples from category indices. See ALGORITHMS.md.
+
+## 5. Network architecture and role contracts
+
+The mathematical role is independent of neural architecture. Use Flax Linen compatible modules with documented call shapes and JAX differentiability. For continuous DDPM epsilon prediction, denoiser receives noisy action x_t, diffusion time t, and observation condition s; output has the same action shape, and represents epsilon. A custom noise predictor may require explicit conditioning and shape adapters. Do not treat prediction of x0 or score as interchangeable without mathematically valid conversion and tests.
+
+- Separate choices for observation encoder, time embedding, conditioning mechanism, denoising backbone, Q backbone, V backbone, and critic heads; no shared backbone-class switch required.
+- Preserve vectorized leading axes (candidates, particles, ensembles, batches, timesteps) as required. Test vmapped and jitted behavior.
+- Role-specific critic outputs remain mandatory: scalar Q, scalar V, ensemble, or Gaussian return mean/positive std; changing backbone does not permit changing loss semantics. Differentiable action inputs required when the method uses action gradients.
+- Explicit support for training vs inference, initialization, RNG/dropout, optimizer state and optional mutable Flax collections only if implemented. Reject unsupported module features instead of silently discarding state. Network module injection/factory can coexist with string-configured registered components.
+- Reuse MLP, ResidualMLP, Simba and BroNet (if compatible); expose independent widths, depths, activations, normalization, dropout, initialization, expansion factor as implemented. Simba requires consistent hidden widths in the upstream version.
+- Expose condition encoder widths independently (upstream often hardcodes [128,128]); Fourier/sinusoidal embedding types and dimensions.
+- New optional components: conditional 1D U-Net and transformer denoisers, with explicit shape adaptation/conditioning and output projection back to epsilon. U-Net channels, down/up blocks, kernel size, groups, etc.; transformer depth, model dimension, heads, FFN size, positional/time/observation conditioning. These are not upstream features and must be tested before claims of support. They are optional, not required for vector observations or first algorithm parity.
+- User-defined compatible Flax modules must be usable without editing algorithm source; independently configure optimizers/learning rates for roles where relevant.
+
+## 6. Configuration
+
+Typed configs and validation; configs may be Python dataclasses or another minimal typed mechanism. No Hydra/CLI required in core. A serialized config must identify algorithm, model specs and critical state options. Defaults reproduce upstream where meaningful, not a task preset. Fully expose *implemented* knobs; not all combinations are valid.
+
+Shared groups:
+- Action/observation spec: dimensions, data layout/dtype, bounds, normalization/codec choice; no task IDs.
+- Diffusion: time/prediction parameterization, schedule and its coefficients/time limits, timestep grid, denoising steps, sampler/solver, sampling variance and intermediate clipping/bounds where supported. Distinguish continuous-time diffusion grid from discrete number of reverse steps. Do not promise independent training/inference step counts if an algorithm ties them.
+- Networks: per-role registry identifiers or factory injection; dimensions, depth, activation, normalization, embeddings, conditioning, critic ensemble size and role-specific output type where supported.
+- Optimizer: learning rate/schedule, optimizer type when supported, gradient clipping, target update coefficient/interval, discount, update frequency, dtype, RNG seed.
+- Algorithm-specific knobs: ALGORITHMS.md. Distinguish algorithm math from external collector budget, evaluation frequency, random warmup policy or number of experiment seeds (not core config).
+- Make ranges and conflicts explicit (positive steps, valid bounds, optimizer/schedule types, supported prediction, stochastic transition likelihood compatibility). Static JAX config may trigger recompilation.
+
+## 7. Continuous action transformation
+
+Neutral bounded continuous action specification. A simple optional affine rescaling from normalized actor domain to executable range is typically appropriate: a = low + (z+1)*(high-low)/2 for z in [-1,1]. Keep coordinates consistent across policy, critic, replay, and sampled targets. Any clipping/squashing must preserve requirements of the original method and be visible in the API; never silently add an action transform inside a loss or change likelihood semantics. Arbitrary unbounded spaces need explicit validation.
+
+## 8. Checkpoint and tests
+
+Checkpoint includes params, optimizer slots, target/reference models, entropy/temperature coefficient, RNG keys, running statistics and update counters, algorithm/config schema and upstream provenance when needed. Reconstruct architecture deterministically; compare next update/sample under identical RNG after save/restore. Do not claim full resume from model-only checkpoints.
+
+Use unit tests, CPU integration smoke updates with synthetic data, source-parity checks (same initial params/inputs/keys when feasible), gradient checks, deterministic replay with RNG, shape/config errors and package import without simulator libs. Record verified results. No empirical benchmark campaign in core.

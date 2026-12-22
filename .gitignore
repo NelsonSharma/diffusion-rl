@@ -1,0 +1,36 @@
+# Python/JAX development artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.ipynb_checkpoints/
+# Local editors and OS
+.vscode/
+.idea/
+.DS_Store
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+# Generated runtime output (never commit training artifacts by default)
+checkpoints/
+runs/
+logs/
+wandb/
+*.ckpt
+*.prof
+# JAX compilation cache
+.jax_cache/
