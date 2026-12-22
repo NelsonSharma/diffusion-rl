@@ -1,6 +1,6 @@
 # Development roadmap, gates and status
 
-**Phase 1 ready for review.** The CPU extraction gate passed. Work stops here pending owner review. No later phase has started.
+**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. Phase 2 is in progress.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
 
@@ -13,6 +13,8 @@ Work in small commits/PRs with acceptance checks. Do not move to speculative fea
 Gate: clean import in a simulator-free CPU Python environment; provenance and third-party notices accurate; initial test results reported; no environment code or conventional agent exports. Do not claim full algorithm parity at this stage.
 
 ### Phase 1 verification record
+
+- Rechecked the merged tree against the reviewed branch before starting Phase 2. The files matched, all five tests passed with warnings treated as errors, and the dependency check, source manifest and license comparison passed. No Phase 1 blockers remained.
 
 - Verified FlowRL commit `bae22f4cad3f9ce0a220aceb877b0e979de89808`, its tree, source imports, build declarations and license. [UPSTREAM.md](UPSTREAM.md#phase-1-source-manifest) records the selected files, hashes, changes and exclusions.
 - Built a source archive and pure Python wheel. Checked both licenses in the wheel against the repository and the FlowRL notice against its pinned LICENSE. The wheel contains only `diffusion_rl` modules and distribution metadata.

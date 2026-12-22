@@ -2,7 +2,7 @@
 
 ## Authority and starting point
 
-This repository is a standalone Python/JAX library for online RL with continuous diffusion actors. The owner has approved the design and requested a documentation-only initial repository. This handoff is sufficient; do not assume access to any preceding chat, another project, or prior user files.
+This repository is a standalone Python/JAX library for online RL with continuous diffusion actors. Start from the latest accepted code and documentation. Do not assume access to any preceding chat, another project, or prior user files.
 
 Before implementation or substantive edits, read:
 - README.md (scope and navigation)
@@ -42,6 +42,6 @@ Treat these documents as the design baseline. Explicit later instructions from t
 - Pin dependency versions after testing compatibility; CPU is supported independently of GPU setup. Do not require a CUDA-specific wheel for all installations.
 - Use a development branch and a small pull request for meaningful changes; report actual tests and failures, material decisions and limitations. Never publish, push, merge or change visibility contrary to owner instructions or repository permissions.
 
-## First requested implementation task (when authorized)
+## Continuing development
 
-Use ROADMAP.md phase 1. Verify the pinned upstream revision and provenance, derive the dependency closure for the selected diffusion agents, and propose/implement the minimal core extraction in a reviewable branch. Do not start a benchmark, discrete research variant, or a broad rewrite. This initial archive contains no implementation and no tests have been executed.
+Use ROADMAP.md to identify the accepted baseline and the gate for the requested phase. Work only within the owner's authorized scope. Keep documentation current with implemented behavior, unresolved issues, deviations from upstream and actual test results. Record owner acceptance separately from implementation and test status.
