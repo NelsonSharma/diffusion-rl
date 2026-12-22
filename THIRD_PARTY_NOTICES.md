@@ -1,6 +1,6 @@
 # Third-party notices and provenance policy
 
-This bootstrap consists of original planning documentation only; it does not contain FlowRL implementation source. The following upstream MIT license is recorded in anticipation of selective source import. When importing any code, retain its applicable copyright and permission notice in all copies or substantial portions, document source path/commit and modifications, and check for additional notices. The owner has not yet selected a license for newly authored project code. This notice is not a license grant for that new code.
+The package includes portions of FlowRL under the MIT license below. See [UPSTREAM.md](UPSTREAM.md) for the source files, Git object IDs and modifications. Keep this copyright and permission notice in copies or substantial portions. The repository's own [LICENSE](LICENSE) is included separately. Both files accompany the source distribution and wheel.
 
 ## FlowRL
 
