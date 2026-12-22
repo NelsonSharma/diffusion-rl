@@ -2,7 +2,22 @@
 
 A standalone Python/JAX library for online reinforcement learning with **continuous diffusion policies**. The library provides algorithms and reusable mathematical, neural-network and state/data components. Applications own environments, collection loops, experiment budgets, evaluation and benchmarking.
 
-This is a **documentation-only repository bootstrap**. No library code, dependency lock, environment runner, or benchmark has been implemented. Nothing here asserts that an algorithm has been tested.
+**Phase 1 review.** The experimental `diffusion_rl` package contains continuous DPMD and DPPO with the upstream MLP and DDPM paths. Synthetic CPU smoke tests cover import, sampling and one update per agent. Mathematical parity and training performance remain unverified. See [known limitations](ALGORITHMS.md#phase-1-behavior-and-open-questions) before using DPPO.
+
+## CPU installation and checks
+
+Use a fresh Python 3.11 environment from the repository root. The constraints capture the tested Linux x86-64 CPU dependency versions. Omit `[test]` for a runtime-only install.
+
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -c constraints-cpu.txt '.[test]'
+.venv/bin/python -m pip check
+.venv/bin/python -m pytest -q -W error
+```
+
+[tests/test_smoke.py](tests/test_smoke.py) shows both constructors and the required input arrays. The small configurations are test fixtures. See [DESIGN.md](DESIGN.md#phase-1-interface) for sampling, state and rollout requirements.
+
+For optional GPU use, follow [JAX installation guidance](https://docs.jax.dev/en/latest/installation.html) in a separate compatible environment, keeping JAX at 0.5.3. FlowRL uses `jax[cuda12]==0.5.3`. Accelerator installation and execution have not been tested here.
 
 ## Start here
 
@@ -14,8 +29,8 @@ This is a **documentation-only repository bootstrap**. No library code, dependen
 | [UPSTREAM.md](UPSTREAM.md) | FlowRL static source audit, reuse map, caveats and pinned commit |
 | [ROADMAP.md](ROADMAP.md) | Implementation order, verification gates and current status |
 | [DECISIONS.md](DECISIONS.md) | Decisions made in planning and outstanding issues |
-| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Upstream MIT notice to retain when code is imported |
-| [START_CODEX.md](START_CODEX.md) | First-task prompt and Git workflow |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | FlowRL MIT notice included with the package |
+| [START_CODEX.md](START_CODEX.md) | Historical bootstrap instructions and Git workflow |
 
 ## Goals
 - Reuse verified open source from FlowRL, preserving the original published methods.
@@ -28,7 +43,7 @@ This is a **documentation-only repository bootstrap**. No library code, dependen
 No conventional RL baselines, environment runners, benchmarks, plotting, tuning systems, offline RL, imitation learning, trajectory planners, discrete diffusion, flow-only policy methods, or purpose-built acceleration/distillation methods in the initial core. External benchmarks are explicitly deferred.
 
 ## Upstream
-[FlowRL](https://github.com/typoverflow/flow-rl), pinned planning revision [bae22f4cad3f9ce0a220aceb877b0e979de89808](https://github.com/typoverflow/flow-rl/commit/bae22f4cad3f9ce0a220aceb877b0e979de89808). [Paper](https://arxiv.org/abs/2603.27450). MIT-licensed upstream source may be selectively reused with the required notices. This repository is independent; no third-party implementation is bundled in the bootstrap. The owner will decide the license for new original code before distribution. See UPSTREAM.md and THIRD_PARTY_NOTICES.md.
+[FlowRL](https://github.com/typoverflow/flow-rl), pinned revision [bae22f4cad3f9ce0a220aceb877b0e979de89808](https://github.com/typoverflow/flow-rl/commit/bae22f4cad3f9ce0a220aceb877b0e979de89808). [Paper](https://arxiv.org/abs/2603.27450). The extraction retains the [FlowRL MIT license](THIRD_PARTY_NOTICES.md). See [UPSTREAM.md](UPSTREAM.md) for source paths, object IDs and changes. The repository also includes its own [MIT license](LICENSE).
 
 ## Development
-Create this repository under the owner's account (private recommended) and configure Codex access. Use branches and pull requests. Keep these files current as decisions evolve; do not rely on previous chat history.
+Work on a development branch and submit a pull request for review. Keep changes within the authorized roadmap phase.

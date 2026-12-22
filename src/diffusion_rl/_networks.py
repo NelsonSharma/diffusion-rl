@@ -1,0 +1,151 @@
+# Adapted from FlowRL (c) 2022 typoverflow, MIT. See THIRD_PARTY_NOTICES.md and UPSTREAM.md.
+
+"""Linen modules used by both diffusion policies and their scalar critics."""
+
+from typing import Callable, Optional, Sequence
+
+import flax.linen as nn
+import jax
+import jax.numpy as jnp
+from flax.linen.initializers import Initializer, zeros_init
+
+
+def get_activation(activation: str):
+    functions = {
+        "relu": jax.nn.relu,
+        "elu": jax.nn.elu,
+        "mish": mish,
+        "silu": jax.nn.silu,
+        "tanh": jax.nn.tanh,
+    }
+    if activation not in functions:
+        raise ValueError(f"Unknown activation {activation!r}, expected one of {tuple(functions)}")
+    return functions[activation]
+
+
+def mish(x):
+    return x * jnp.tanh(nn.softplus(x))
+
+
+def orthogonal_init(scale: Optional[float] = None):
+    if scale is None:
+        scale = jnp.sqrt(2)
+    return nn.initializers.orthogonal(scale)
+
+
+class MLP(nn.Module):
+    hidden_dims: Sequence[int]
+    output_dim: int = 0
+    activation: Callable = nn.relu
+    layer_norm: bool = False
+    dropout: Optional[float] = None
+    kernel_init: Initializer = orthogonal_init
+    bias_init: Initializer = zeros_init
+
+    @nn.compact
+    def __call__(
+        self,
+        x: jnp.ndarray,
+        training: bool = False,
+    ) -> jnp.ndarray:
+        for size in self.hidden_dims:
+            x = nn.Dense(size, kernel_init=self.kernel_init(), bias_init=self.bias_init())(x)
+            if self.layer_norm:
+                x = nn.LayerNorm()(x)
+            x = self.activation(x)
+            if self.dropout and self.dropout > 0:
+                x = nn.Dropout(rate=self.dropout)(x, deterministic=not training)
+        if self.output_dim > 0:
+            x = nn.Dense(self.output_dim, kernel_init=self.kernel_init(), bias_init=self.bias_init())(x)
+        return x
+
+
+class LearnableFourierEmbedding(nn.Module):
+    output_dim: int
+
+    @nn.compact
+    def __call__(self, x: jnp.ndarray):
+        w = self.param('kernel', nn.initializers.normal(0.2),
+                        (self.output_dim // 2, x.shape[-1]), jnp.float32)
+        f = 2 * jnp.pi * x @ w.T
+        return jnp.concatenate([jnp.cos(f), jnp.sin(f)], axis=-1)
+
+
+class DDPMBackbone(nn.Module):
+    noise_predictor: nn.Module
+    time_embedding: nn.Module = None
+    cond_embedding: nn.Module = None
+
+    @nn.compact
+    def __call__(
+        self,
+        x: jnp.ndarray,
+        time: jnp.ndarray,
+        condition: Optional[jnp.ndarray] = None,
+        training: bool = False
+    ):
+        if self.time_embedding is not None:
+            time = self.time_embedding(time)
+            time = MLP(
+                hidden_dims=[time.shape[-1], time.shape[-1]],
+                activation=mish,
+            )(time)
+        if self.cond_embedding is not None:
+            condition = self.cond_embedding(condition, training=training)
+        if condition is not None:
+            inputs = jnp.concatenate([x, time, condition], axis=-1)
+        else:
+            inputs = jnp.concatenate([x, time], axis=-1)
+        return self.noise_predictor(inputs, training=training)
+
+
+class Ensemblize(nn.Module):
+    base: nn.Module
+    ensemble_size: int
+
+    @nn.compact
+    def __call__(self, *args, **kwargs) -> jnp.ndarray:
+        def call_base(base_instance, *args, **kwargs):
+            return base_instance(*args, **kwargs)
+
+        vmap_fn = nn.vmap(
+            call_base,
+            variable_axes={"params": 0},
+            split_rngs={"params": True, "dropout": True},
+            in_axes=None,
+            out_axes=0,
+            axis_size=self.ensemble_size,
+        )
+        return vmap_fn(self.base, *args, **kwargs)
+
+
+class ScalarCritic(nn.Module):
+    backbone: nn.Module
+    kernel_init: Initializer = orthogonal_init
+    bias_init: Initializer = zeros_init
+
+    @nn.compact
+    def __call__(
+        self,
+        obs: jnp.ndarray,
+        action: Optional[jnp.ndarray] = None,
+        training: bool = False,
+    ) -> jnp.ndarray:
+        if action is None:
+            x = obs
+        else:
+            x = jnp.concatenate([obs, action], axis=-1)
+        x = self.backbone(x)
+        x = nn.Dense(
+            1, kernel_init=self.kernel_init(), bias_init=self.bias_init()
+        )(x)
+        return x
+
+
+class PositiveTunableCoefficient(nn.Module):
+    init_value: float
+
+    @nn.compact
+    def __call__(self) -> jnp.ndarray:
+        log_value = self.param("value", lambda key: jnp.full((), jnp.log(self.init_value), dtype=jnp.float32))
+        return jnp.exp(log_value)
