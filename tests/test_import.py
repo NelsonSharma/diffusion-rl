@@ -1,0 +1,28 @@
+"""Check the installed package in a fresh interpreter without optional imports."""
+
+import subprocess
+import sys
+
+
+def test_isolated_import():
+    subprocess.run(
+        [
+            sys.executable, "-I", "-c",
+            """
+import sys
+import diffusion_rl
+
+assert set(diffusion_rl.__all__) == {
+    "Batch", "RolloutBatch", "DPMDAgent", "DPPOAgent",
+    "DPMDConfig", "DPMDDiffusionConfig", "DPPOConfig", "DPPODiffusionConfig",
+}
+excluded = {
+    "flowrl", "gym", "gymnasium", "mujoco", "dm_control", "isaaclab",
+    "hydra", "omegaconf", "wandb", "tensorboardX", "matplotlib",
+    "distrax", "sklearn", "data_structure",
+}
+assert not excluded.intersection(sys.modules)
+""",
+        ],
+        check=True,
+    )
