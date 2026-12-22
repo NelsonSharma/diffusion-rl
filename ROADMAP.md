@@ -1,15 +1,24 @@
 # Development roadmap, gates and status
 
-Status at bootstrap: documentation only; no algorithms copied, no package/test code, no benchmark, no Git operation performed by the assistant.
+**Phase 1 ready for review.** The CPU extraction gate passed. Work stops here pending owner review. No later phase has started.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
 
 ## Phase 1 — Upstream audit, minimal package extraction
-- [ ] Read all planning files and pinned upstream tree. Record exact source paths/SHAs, transitive imports and applicable licenses, preserve notices.
-- [ ] Create minimal packaging with tested CPU dependencies, optional hardware setup; remove unrelated mandatory dependencies (Gymnasium, simulators, W&B, plotting, Hydra, native extension if not needed).
-- [ ] Extract DPMD/DPPO and shared continuous diffusion, model, critic, math, config and data pieces. Extract only GAE/clipped value/minibatch/advantage helpers from PPO. Resolve imports without excluded conventional/offline/flow methods.
-- [ ] Establish import and basic unit tests, no benchmark runner.
+- [x] Read all planning files and pinned upstream tree. Record exact source paths/SHAs, transitive imports and applicable licenses, preserve notices.
+- [x] Create minimal packaging with tested CPU dependencies, optional hardware setup; remove unrelated mandatory dependencies (Gymnasium, simulators, W&B, plotting, Hydra, native extension if not needed).
+- [x] Extract DPMD/DPPO and shared continuous diffusion, model, critic, math, config and data pieces. Extract only GAE/clipped value/minibatch/advantage helpers from PPO. Resolve imports without excluded conventional/offline/flow methods.
+- [x] Establish import and basic unit tests, no benchmark runner.
+
 Gate: clean import in a simulator-free CPU Python environment; provenance and third-party notices accurate; initial test results reported; no environment code or conventional agent exports. Do not claim full algorithm parity at this stage.
+
+### Phase 1 verification record
+
+- Verified FlowRL commit `bae22f4cad3f9ce0a220aceb877b0e979de89808`, its tree, source imports, build declarations and license. [UPSTREAM.md](UPSTREAM.md#phase-1-source-manifest) records the selected files, hashes, changes and exclusions.
+- Built a source archive and pure Python wheel. Checked both licenses in the wheel against the repository and the FlowRL notice against its pinned LICENSE. The wheel contains only `diffusion_rl` modules and distribution metadata.
+- Tested Linux x86-64 CPU with CPython 3.11.18, JAX and jaxlib 0.5.3, Flax 0.10.5, Optax 0.2.5, NumPy 1.26.4 and pytest 8.4.2. See [CPU constraints](constraints-cpu.txt) and [install instructions](README.md#cpu-installation-and-checks). The runtime-only wheel imported in a fresh environment without FlowRL, simulator libraries, logging services or CUDA packages. `uv pip check` passed before and after installing test requirements. A separate clean pip installation following the README also passed `pip check` and all five tests.
+- The initial run passed five tests with a Flax warning about an ignored DPMD critic keyword. Removed the unused keyword. **5 passed** with `python -m pytest -q -W error` on the editable installation and `python -I -m pytest -q -W error` on the installed wheel. These cover isolated imports and exports, invalid config, DPMD single-candidate vector shape, CPU sampling and one synthetic update per agent with finite metrics. The smoke tests also check DPMD reward shape rejection and DPPO chain dimensions and final action.
+- Open for later work are the [DPPO score, snapshot and timeout questions](ALGORITHMS.md#phase-1-behavior-and-open-questions), controlled source and paper comparisons, broader config and shape validation, complete learner serialization and accelerator verification. No upstream training run, simulator test, benchmark, discrete adaptation or new network was undertaken.
 
 ## Phase 2 — Continuous diffusion and initial algorithm parity
 - [ ] Validate forward noise coefficients, schedules, shapes, grid, reverse transitions and solver outputs on tiny deterministic-key/synthetic examples.
@@ -53,7 +62,7 @@ Gate: approve only independently justified and tested algorithms/decoders; do no
 DIPO/DIME and further online diffusion approaches only on request. No benchmark projects, experiment scripts, environment-specific hyperparameters, conventional baselines, training curves, execution budgets, simulator setup or benchmark results in the core. Downstream benchmark design/implementation is a separate repository/task after owner approval.
 
 ## Global acceptance checklist
-- [ ] Only diffusion-online agents exported, no benchmark dependencies or conventional agents.
+- [x] Only diffusion-online agents exported, no benchmark dependencies or conventional agents.
 - [ ] Mathematical fidelity tracked to upstream and paper; unsupported action/model/solver combinations fail clearly.
 - [ ] Model roles/backbones independent and configurable; no inert public options; custom modules documented.
 - [ ] Continuous action coordinate conventions and terminal/truncation semantics correct and tested.

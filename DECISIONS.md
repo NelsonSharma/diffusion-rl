@@ -14,9 +14,16 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - D09: Keep environment dependencies, training loops, benchmark-specific things, conventional baselines and experiment evaluation out of core. Optional integration must not become mandatory or be added before requested; generic data utilities and synthetic tests are allowed.
 - D10: GitHub is authoritative; branch/PR iteration, docs updated with changes. The owner will create and connect repository. No need for chat history or transfer of code during routine work.
 
+## Phase 1 decisions
+
+- D11. Use the working distribution name `diffusion-rl` and Python import `diffusion_rl`. Keep the repository MIT license as supplied and carry the FlowRL MIT notice separately. The public review branch is authorized. Merging and releasing remain separate decisions.
+- D12. Limit the initial package to the upstream MLP and continuous DDPM paths of DPMD and DPPO. Config dataclasses expose the settings used by those paths. The tested CPU versions are recorded in `constraints-cpu.txt`. Accelerator testing is deferred.
+- D13. Preserve the upstream DPPO chain scores, constant clipping and timeout approximation pending the parity audit. Preserve DPMD's stochastic best-of-N ranking and apply the owner-approved shape fix for one candidate. See [ALGORITHMS.md](ALGORITHMS.md#phase-1-behavior-and-open-questions).
+- D14. Use external transition and rollout batches, derive DPPO minibatch size from rollout axes and leave behavior-policy identity with the caller. Omit the upstream partial checkpoint interface until full resumption can be addressed.
+
 ## Open (resolve before relevant work; do not block unrelated phases)
-- Final project/package name and license for newly authored code; working name diffusion_rl. Required upstream notices remain regardless.
-- Exact minimal extraction and dependency lock, optional CPU/GPU install steps; establish by tests.
+- Confirm final package name and release licensing with the owner before a release. Retain the upstream notices.
+- Broader Python and accelerator support and a release dependency lock.
 - Final public API naming, JAX state facade and data representations; evolve from tested upstream, document stable contracts.
 - Full source parity and mathematical correctness findings, especially DPPO likelihood consistency and DACER distributional loss; validate before changing upstream formulas.
 - Exact supported sampler/parameterization combinations per algorithm; only publish validated combinations.
@@ -24,4 +31,4 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - Whether DPPO can support a simple discrete decoder without altered learning law and validated data/entropy semantics. Others remain continuous-only unless independently justified. No mandatory discrete support milestone.
 - Any benchmark projects, environment selections, metrics and comparison baselines belong to later separate work, not the core plan.
 
-No code or tests have been executed for the new library. The audit was a source review. Decisions about proposed file layout and architecture details are recommendations subject to practical verified constraints.
+[ROADMAP.md](ROADMAP.md) records the checks performed on the initial extraction. The broader API and network designs are still proposals.

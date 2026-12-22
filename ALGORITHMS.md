@@ -1,5 +1,14 @@
 # Initial algorithm catalogue and action-space policy
 
+## Phase 1 behavior and open questions
+
+The extraction follows the pinned FlowRL computations. The catalogue below includes future work and requirements that still need verification.
+
+- **DPMD** uses the minimum target Q for bootstrapping and mean online Q to weight reference-policy particles. The weighted squared epsilon error remains capped per element at 3 before weighting. Temperature optimization, critic EMA and reference copying after update index zero and every configured interval are retained. Evaluation selects by minimum Q. Best-of-one now keeps the entire action vector.
+- **DPPO** computes old scores from the current actor and recorded chains before the epoch scan. Do not mutate the actor between sampling and training or reuse a rollout after updating. The returned mean score is diagnostic. It cannot replace the per-transition scores. Ratios use clipped log scores in [-5, 2], denoising discounts and a constant clip epsilon.
+- **Sampler mismatch remains open.** The sampler can clip the clean-action estimate and injects no noise in the final reverse step. The score calculation uses an unclipped estimate and a Gaussian standard deviation floored at `min_logprob_denoising_std` even at the final step. Treat these as upstream training scores. Exact transition likelihood consistency has not been established.
+- **Timeouts** follow FlowRL's GAE helper. It adds gamma times the current value on truncation, then cuts the trace on either flag. This approximates the timeout bootstrap using the current state even if a final observation is supplied. The sampler, behavior snapshot and timeout conventions need the Phase 2 audit before correctness claims.
+
 ## Scope and order
 
 Use the pinned FlowRL implementations as the starting point, preserving their behavior before generalized refactoring. Compare with original papers and official implementations where appropriate. No claim of reproduction until verified. Paper year denotes publication or initial preprint as applicable.
