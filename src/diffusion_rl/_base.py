@@ -8,11 +8,11 @@ import jax.numpy as jnp
 from .config import DPMDConfig, DPPOConfig, _count
 
 
-def check_array(name: str, array: jax.Array, shape: tuple[int, ...]) -> None:
+def check_array(name: str, array: jax.Array, shape: tuple[int, ...], dtype=jnp.float32) -> None:
     if array.shape != shape:
         raise ValueError(f"{name} must have shape {shape}, got {array.shape}")
-    if array.dtype != jnp.float32:
-        raise TypeError(f"{name} must have dtype float32, got {array.dtype}")
+    if array.dtype != dtype:
+        raise TypeError(f"{name} must have dtype {jnp.dtype(dtype)}, got {array.dtype}")
 
 
 class BaseAgent:

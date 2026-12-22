@@ -27,6 +27,8 @@ def test_dpmd_cpu(dpmd_config):
     batch = Batch(obs, action, jnp.ones((3, 1)), jnp.zeros((3, 1)), obs + 1)
     with pytest.raises(ValueError, match="reward"):
         agent.train_step(replace(batch, reward=batch.reward[:, 0]), step=0)
+    with pytest.raises(ValueError, match="binary"):
+        agent.train_step(replace(batch, terminal=batch.terminal + 0.5), step=0)
     metrics = agent.train_step(batch, step=0)
     assert {"loss/critic_loss", "loss/actor_loss", "loss/temp_loss"} <= metrics.keys()
     assert np.isfinite(list(metrics.values())).all()
@@ -44,7 +46,7 @@ def test_dppo_cpu(dppo_config):
         obs=obs, actions=action.reshape(2, 2, 2), next_obs=obs + 1,
         rewards=jnp.ones((2, 2, 1)), truncated=jnp.zeros((2, 2, 1)),
         terminated=jnp.zeros((2, 2, 1)),
-        extras={"action_chains": info["action_chains"].reshape(2, 2, 3, 2)},
+        extras={name: x.reshape(2, 2, *x.shape[1:]) for name, x in info.items()},
     )
     metrics = agent.train_step(rollout, step=0)
     assert {"loss/policy_loss", "loss/value_loss"} <= metrics.keys()

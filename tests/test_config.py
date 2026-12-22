@@ -46,6 +46,7 @@ def test_incompatible_options(dpmd_config, dppo_config):
 @pytest.mark.parametrize("settings", [
     {"time_dim": 3}, {"steps": 2.5}, {"clip_sampler": "yes"},
     {"x_max": -2.}, {"x_min": float("-inf")}, {"min_logprob_denoising_std": 0.},
+    {"transition_mode": "ddim"},
 ])
 def test_invalid_diffusion(dppo_config, settings):
     with pytest.raises((TypeError, ValueError)):

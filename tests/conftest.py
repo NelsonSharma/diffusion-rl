@@ -43,7 +43,6 @@ def dppo_config():
     )
 
 
-
 @pytest.fixture
 def parity_inputs():
     obs = jnp.arange(16, dtype=jnp.float32).reshape(4, 4) / 16

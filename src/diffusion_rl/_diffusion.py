@@ -51,6 +51,7 @@ class ContinuousDDPM(Model):
     x_max: float = field(pytree_node=False, default=None)
     t_schedule_n: float = field(pytree_node=False, default=None)
     t_diffusion: Tuple[float, float] = field(pytree_node=False, default=None)
+    sampling_std_floor: float | None = field(pytree_node=False, default=None)
     noise_schedule_func: Callable = field(pytree_node=False, default=None)
 
     @classmethod
@@ -67,7 +68,8 @@ class ContinuousDDPM(Model):
         x_max: Optional[float]=None,
         epsilon: float=0.001,
         optimizer: Optional[optax.GradientTransformation]=None,
-        clip_grad_norm: float=None
+        clip_grad_norm: float=None,
+        sampling_std_floor: float | None = None,
     ) -> 'ContinuousDDPM':
         ret = super().create(network, rng, inputs, optimizer, clip_grad_norm)
 
@@ -82,6 +84,7 @@ class ContinuousDDPM(Model):
 
         return ret.replace(
             x_dim=x_dim,
+            sampling_std_floor=sampling_std_floor,
             steps=steps,
             clip_sampler=clip_sampler,
             x_min=x_min,
@@ -101,6 +104,30 @@ class ContinuousDDPM(Model):
         xt = alpha * x0 + sigma * eps
         return rng, xt, t, eps
 
+    def coefficients(self):
+        """Increasing time grid and DDPM coefficients indexed from 1 through K."""
+        ts = quad_t_schedule(self.steps, n=self.t_schedule_n,
+                             tmin=self.t_diffusion[0], tmax=self.t_diffusion[1])
+        bars = self.noise_schedule_func(ts)[0] ** 2
+        alphas = jnp.concat([jnp.ones((1,)), bars[1:] / bars[:-1]])
+        return ts, bars, alphas, 1 - alphas
+
+    def reverse_stats(self, xt, eps, i, bars, alphas, betas, *, flowrl_score_floor=None):
+        """Return mean and scalar std. Only the legacy score departs from sampling."""
+        x0 = (xt - jnp.sqrt(1 - bars[i]) * eps) / jnp.sqrt(bars[i])
+        if self.clip_sampler and flowrl_score_floor is None:
+            x0 = jnp.clip(x0, self.x_min, self.x_max)
+        c1 = jnp.sqrt(bars[i-1]) * betas[i] / (1 - bars[i])
+        c2 = jnp.sqrt(alphas[i]) * (1 - bars[i-1]) / (1 - bars[i])
+        mean = c1 * x0 + c2 * xt
+
+        if flowrl_score_floor is not None:
+            return mean, jnp.maximum(jnp.sqrt(betas[i]), flowrl_score_floor)
+        std = (i > 1) * jnp.sqrt(betas[i])
+        if self.sampling_std_floor is not None:
+            std = jnp.maximum(std, self.sampling_std_floor)
+        return mean, std
+
     @jax.jit
     def sample(
         self,
@@ -109,13 +136,7 @@ class ContinuousDDPM(Model):
         condition: jnp.ndarray,
     ) -> Tuple[PRNGKey, jnp.ndarray, Tuple[jnp.ndarray, jnp.ndarray]]:
         steps = self.steps
-        t_schedule_n = self.t_schedule_n
-        ts = quad_t_schedule(steps, n=t_schedule_n, tmin=self.t_diffusion[0], tmax=self.t_diffusion[1])
-        alpha_hats = self.noise_schedule_func(ts)[0] ** 2
-        alphas = alpha_hats[1:] / alpha_hats[:-1]
-        alphas = jnp.concat([jnp.ones((1, )), alphas], axis=0)
-        betas = 1 - alphas
-
+        ts, bars, alphas, betas = self.coefficients()
         t_proto = jnp.ones((*xT.shape[:-1], 1), dtype=jnp.int32)
 
         def fn(input_tuple, i):
@@ -125,14 +146,8 @@ class ContinuousDDPM(Model):
             input_t = t_proto * ts[i]
             eps_theta = self(xt, input_t, condition=condition, training=False)
 
-            x0_hat = (xt - jnp.sqrt(1 - alpha_hats[i]) * eps_theta) / jnp.sqrt(alpha_hats[i])
-            x0_hat = jnp.clip(x0_hat, self.x_min, self.x_max) if self.clip_sampler else x0_hat
-
-            mean_coef1 = jnp.sqrt(alpha_hats[i-1]) * betas[i] / (1 - alpha_hats[i])
-            mean_coef2 = jnp.sqrt(alphas[i]) * (1 - alpha_hats[i-1]) / (1 - alpha_hats[i])
-            xt_1 = mean_coef1 * x0_hat + mean_coef2 * xt
-            xt_1 += (i>1) * jnp.sqrt(betas[i]) * jax.random.normal(key_, xt_1.shape)
-
+            mean, std = self.reverse_stats(xt, eps_theta, i, bars, alphas, betas)
+            xt_1 = mean + std * jax.random.normal(key_, mean.shape)
             return (rng_, xt_1), (xt, eps_theta)
 
         (rng, action), history = jax.lax.scan(fn, (rng, xT), jnp.arange(steps, 0, -1), unroll=True)

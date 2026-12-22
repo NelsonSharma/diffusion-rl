@@ -42,10 +42,13 @@ class Batch:
 )
 @dataclass
 class RolloutBatch:
-    """DPPO float32 rollout, ordered by time T then batch B.
+    """DPPO rollout, ordered by time T then batch B.
 
-    extras["action_chains"] holds [T,B,K+1,A] from one unchanged actor.
-    Preserve the sampled action and separate binary termination and timeout flags.
+    Use float32 for the main fields. Store the sampled action, separate
+    binary flags and the final pre-reset next_obs on timeouts. Stack the
+    sampling metadata from a single behavior policy in extras, including
+    action_chains [T,B,K+1,A], behavior_scores [T,B,K], policy_step and
+    matched_gaussian [T,B,1]. The diagnostic log_prob is optional.
     """
 
     obs: jnp.ndarray          # (T, B, obs_dim)

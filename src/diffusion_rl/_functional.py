@@ -15,17 +15,15 @@ def compute_gae(
     gae_lambda: float,
     gamma: float,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """rsl_rl-style GAE with V(s_t) time-out bootstrap.
+    """Bootstrap timeouts from their final observation and cut both episode boundaries.
 
-    For truncated steps we approximate V(s_{t+1}) ≈ V(s_t) by folding
-    gamma * V(s_t) into the reward and then treating the step as done
-    (so the usual next_values term drops out).
+    Only true termination suppresses the one-step bootstrap. It takes
+    precedence if both flags are set. Values and flags have shape [T,B,1].
     """
-    rewards = rewards + gamma * values * truncated
-    dones = jnp.maximum(terminated, truncated)
-    next_is_not_terminal = 1.0 - dones
-    deltas = rewards + gamma * next_is_not_terminal * next_values - values
-    gae_discount = next_is_not_terminal * gamma * gae_lambda
+    bootstrap = 1.0 - terminated
+    trace = 1.0 - jnp.maximum(terminated, truncated)
+    deltas = rewards + gamma * bootstrap * next_values - values
+    gae_discount = trace * gamma * gae_lambda
 
     def gae_step(carry, x):
         delta_t, disc_t = x

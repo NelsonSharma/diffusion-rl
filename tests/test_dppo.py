@@ -44,7 +44,7 @@ def test_dppo_pinned_update(parity_dppo, parity_inputs):
         extras={key: x.reshape(2, 2, *x.shape[1:]) for key, x in info.items()},
     )
     with pytest.raises(ValueError, match="action_chains"):
-        agent.train_step(replace(rollout, extras={"action_chains": chains}), step=0)
+        agent.train_step(replace(rollout, extras={**rollout.extras, "action_chains": chains}), step=0)
     metrics = agent.train_step(rollout, step=0)
     repeated = replay.train_step(rollout, step=0)
     jax.tree.map(np.testing.assert_array_equal, metrics, repeated)
@@ -80,7 +80,72 @@ def test_gae_masks():
     returns, advantages = compute_gae(
         terminated, truncated, rewards, values, next_values, gae_lambda=0.5, gamma=0.5
     )
-    # FlowRL uses V(s) on timeout and cuts both episode boundaries.
-    expected = np.array([[1.5, 1.75, 8.875], [-2., -1., 27.5], [102., 102., 102.]])
+    # Timeout uses the final observation. The trace cannot cross the reset.
+    expected = np.array([[1.5, 2.5, 8.875], [-2., 2., 27.5], [102., 102., 102.]])
     np.testing.assert_allclose(advantages[..., 0], expected)
     np.testing.assert_allclose(returns[..., 0], expected + 2)
+    both, _ = compute_gae(terminated, terminated, rewards, values, next_values, 0.5, 0.5)
+    assert both[1, 0, 0] == 0.
+
+
+def test_behavior_scores_are_used_and_rollout_is_single_use(dppo_config, parity_inputs):
+    obs, rewards, ends = parity_inputs
+    cfg = replace(dppo_config, num_minibatches=1, normalize_advantage=False)
+    agent = DPPOAgent(4, 2, cfg, seed=3)
+    actions, info = agent.sample_actions(obs)
+    extras = {name: x[None] for name, x in info.items() if name != "log_prob"}
+    batch = RolloutBatch(
+        obs[None], actions[None], (obs + 1)[None], rewards[None],
+        jnp.zeros_like(ends[None]), ends[None], extras,
+    )
+    with pytest.raises(ValueError, match="behavior_scores"):
+        agent.train_step(replace(batch, extras={"action_chains": extras["action_chains"]}), 0)
+    with pytest.raises(ValueError, match="endpoints"):
+        agent.train_step(replace(batch, actions=batch.actions + 1), 0)
+    with pytest.raises(ValueError, match="binary"):
+        agent.train_step(replace(batch, terminated=0.5 * batch.terminated), 0)
+    for key, value, reason in [
+        ("matched_gaussian", ~extras["matched_gaussian"], "transition mode"),
+        ("policy_step", extras["policy_step"].at[0, 0].set(1), "mixed"),
+        ("behavior_scores", extras["behavior_scores"][:, :, :1], "shape"),
+        ("behavior_scores", extras["behavior_scores"] * jnp.nan, "finite"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            agent.train_step(replace(batch, extras={**extras, key: value}), 0)
+
+    # Perturb the saved denominator to distinguish its use from live rescoring.
+    ratios = jnp.array([[0.5, 1.1], [1.5, 1.3], [1., 0.9], [0.7, 1.]])
+    stored = extras["behavior_scores"] - jnp.log(ratios)[None]
+    adv = rewards + cfg.gamma * (1 - ends) * agent.critic(obs + 1) - agent.critic(obs)
+    weighted = adv * jnp.array([cfg.gamma_denoising, 1.0])
+    expected = -jnp.minimum(ratios * weighted, ratios.clip(0.8, 1.2) * weighted).mean()
+    metrics = agent.train_step(replace(batch, extras={**extras, "behavior_scores": stored}), 0)
+    np.testing.assert_allclose(metrics["misc/policy_ratio"], ratios.mean(), atol=1e-6)
+    np.testing.assert_allclose(metrics["loss/policy_loss"], expected, atol=1e-6)
+    with pytest.raises(ValueError, match="Stale"):
+        agent.train_step(batch, 1)
+
+
+def test_matched_gaussian_update(parity_dppo, parity_inputs):
+    obs, rewards, ends = parity_inputs
+    cfg = replace(parity_dppo, diffusion=replace(
+        parity_dppo.diffusion, transition_mode="matched_gaussian",
+    ))
+    agent = DPPOAgent(4, 2, cfg, seed=0)
+    original = agent.actor.params
+    actions, metadata = agent.sample_actions(obs)
+    assert metadata["matched_gaussian"].all()
+    assert metadata["behavior_scores"].shape == (4, 4)
+    truncated = jnp.zeros_like(ends).at[0].set(1)
+    rollout = RolloutBatch(
+        obs[None], actions[None], (obs + 1)[None], rewards[None],
+        truncated[None], ends[None], {k: v[None] for k, v in metadata.items()},
+    )
+    returns = rewards + cfg.gamma * (1 - ends) * agent.critic(obs + 1)
+    metrics = agent.train_step(rollout, step=0)
+    np.testing.assert_allclose(metrics["misc/returns_mean"], returns.mean(), atol=1e-6)
+    assert np.isfinite(list(metrics.values())).all()
+    assert all(np.isfinite(x).all() for x in jax.tree.leaves(agent.actor.state))
+    assert any(not np.array_equal(a, b) for a, b in zip(
+        jax.tree.leaves(original), jax.tree.leaves(agent.actor.params), strict=True
+    ))

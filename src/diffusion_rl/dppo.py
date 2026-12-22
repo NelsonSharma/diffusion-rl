@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import optax
 
 from ._base import BaseAgent, check_array
-from ._diffusion import ContinuousDDPM, quad_t_schedule
+from ._diffusion import ContinuousDDPM
 from ._functional import (
     clipped_value_loss,
     compute_gae,
@@ -35,13 +35,9 @@ def jit_compute_chain_log_probs(
     steps: int,
     min_logprob_std: float,
 ) -> jnp.ndarray:
-    ts = quad_t_schedule(steps, n=actor.t_schedule_n,
-                         tmin=actor.t_diffusion[0], tmax=actor.t_diffusion[1])
-    alpha_hats = actor.noise_schedule_func(ts)[0] ** 2
-    alphas = alpha_hats[1:] / alpha_hats[:-1]
-    alphas = jnp.concat([jnp.ones((1,)), alphas], axis=0)
-    betas = 1 - alphas
-
+    """Return joint log densities in matched mode or FlowRL's clipped scores."""
+    ts, bars, alphas, betas = actor.coefficients()
+    matched = actor.sampling_std_floor is not None
     N = obs.shape[0]
     t_proto = jnp.ones((N, 1), dtype=jnp.float32)
 
@@ -49,18 +45,15 @@ def jit_compute_chain_log_probs(
         idx = steps - i
         xt, xt_1 = chain[:, idx], chain[:, idx + 1]
         eps_theta = actor(xt, t_proto * ts[i], condition=obs, training=False)
-        # FlowRL scores an unclipped estimate, including a finite-std final step.
-        # See UPSTREAM.md for the differences from DDPM sampling.
-        x0_hat = (xt - jnp.sqrt(1 - alpha_hats[i]) * eps_theta) / jnp.sqrt(alpha_hats[i])
-        c1 = jnp.sqrt(alpha_hats[i-1]) * betas[i] / (1 - alpha_hats[i])
-        c2 = jnp.sqrt(alphas[i]) * (1 - alpha_hats[i-1]) / (1 - alpha_hats[i])
-        mean = c1 * x0_hat + c2 * xt
-        std = jnp.maximum(jnp.sqrt(betas[i]), min_logprob_std)
-        # gaussian log prob
+        mean, std = actor.reverse_stats(
+            xt, eps_theta, i, bars, alphas, betas,
+            flowrl_score_floor=None if matched else min_logprob_std,
+        )
+        # Joint density of a vector with independent Gaussian coordinates.
         d = xt_1.shape[-1]
         lp = -0.5 * jnp.sum(((xt_1 - mean) / std) ** 2, axis=-1)
         lp = lp - 0.5 * d * jnp.log(2 * jnp.pi) - d * jnp.log(std)
-        return _, jnp.clip(lp, -5.0, 2.0)
+        return _, lp if matched else jnp.clip(lp, -5.0, 2.0)
 
     _, step_lps = jax.lax.scan(step_fn, None, jnp.arange(steps, 0, -1))
     return jnp.transpose(step_lps, (1, 0))
@@ -78,8 +71,7 @@ def jit_sample_actions(
     chain = jnp.transpose(
         jnp.concatenate([history[0], action[jnp.newaxis]], axis=0), (1, 0, 2))
     step_lps = jit_compute_chain_log_probs(actor, obs, chain, steps, min_logprob_std)
-    log_prob = step_lps.mean(axis=-1, keepdims=True)  # not used in DPPO training
-    return rng, action, chain, log_prob
+    return rng, action, chain, step_lps
 
 
 @partial(jax.jit, static_argnames=(
@@ -135,7 +127,7 @@ def jit_update_dppo(
     flat_old_values = value_pred.reshape(T * B, 1)
 
     flat_old_step_lps = jax.lax.stop_gradient(
-        jit_compute_chain_log_probs(actor, flat_obs, flat_chains, K, min_logprob_std)
+        rollout.extras["behavior_scores"].reshape(T * B, K)
     )
 
     denoising_discounts = jnp.array([gamma_denoising ** (K - 1 - k) for k in range(K)])
@@ -245,6 +237,10 @@ class DPPOAgent(BaseAgent):
             clip_sampler=cfg.diffusion.clip_sampler,
             x_min=cfg.diffusion.x_min,
             x_max=cfg.diffusion.x_max,
+            sampling_std_floor=(
+                cfg.diffusion.min_logprob_denoising_std
+                if cfg.diffusion.transition_mode == "matched_gaussian" else None
+            ),
             optimizer=optax.adam(learning_rate=cfg.actor_lr),
             clip_grad_norm=cfg.max_grad_norm,
         )
@@ -280,8 +276,26 @@ class DPPOAgent(BaseAgent):
         check_array("actions", rollout.actions, (T, B, self.act_dim))
         for name in ("rewards", "terminated", "truncated"):
             check_array(name, getattr(rollout, name), (T, B, 1))
-        check_array("action_chains", rollout.extras["action_chains"],
-                    (T, B, self.cfg.diffusion.steps + 1, self.act_dim))
+        K = self.cfg.diffusion.steps
+        extras = rollout.extras
+        for name in ("action_chains", "behavior_scores", "policy_step", "matched_gaussian"):
+            if name not in extras:
+                raise ValueError(f"Missing {name}. Keep the metadata returned by sample_actions.")
+        check_array("action_chains", extras["action_chains"], (T, B, K + 1, self.act_dim))
+        check_array("behavior_scores", extras["behavior_scores"], (T, B, K))
+        check_array("policy_step", extras["policy_step"], (T, B, 1), jnp.int32)
+        check_array("matched_gaussian", extras["matched_gaussian"], (T, B, 1), jnp.bool_)
+        if not jnp.all(extras["policy_step"] == self.actor.state.step):
+            raise ValueError("Stale or mixed DPPO policy steps. Collect a fresh rollout.")
+        if not jnp.all(extras["matched_gaussian"] == (self.actor.sampling_std_floor is not None)):
+            raise ValueError("Rollout transition mode differs from the actor")
+        if not jnp.all(jnp.isfinite(extras["behavior_scores"])):
+            raise ValueError("behavior_scores must be finite")
+        if not jnp.array_equal(rollout.actions, extras["action_chains"][:, :, -1]):
+            raise ValueError("actions must match the sampled chain endpoints")
+        for flags in (rollout.terminated, rollout.truncated):
+            if not jnp.all((flags == 0) | (flags == 1)):
+                raise ValueError("terminated and truncated must be binary")
         self.rng, self.actor, self.critic, metrics = jit_update_dppo(
             self.rng,
             self.actor,
@@ -305,15 +319,24 @@ class DPPOAgent(BaseAgent):
     def sample_actions(self, obs: jnp.ndarray) -> Tuple[jnp.ndarray, Metric]:
         """Draw one float32 action [B,A] per observation [B,O] and advance the RNG.
 
-        Save action_chains [B,K+1,A] for training. log_prob [B,1] is a
-        diagnostic mean over the K clipped transition scores.
+        Stack the metadata over T for RolloutBatch.extras. action_chains
+        [B,K+1,A] and behavior_scores [B,K] are float32. policy_step (int32)
+        and matched_gaussian (bool) have shape [B,1]. log_prob is the
+        diagnostic mean over steps [B,1]. It does not give the action likelihood.
         """
         self._check_obs(obs)
-        self.rng, action, chain, log_prob = jit_sample_actions(
+        self.rng, action, chain, scores = jit_sample_actions(
             self.rng,
             self.actor,
             obs,
             self.cfg.diffusion.steps,
             self.cfg.diffusion.min_logprob_denoising_std,
         )
-        return action, {"log_prob": log_prob, "action_chains": chain}
+        shape = (obs.shape[0], 1)
+        return action, {
+            "log_prob": scores.mean(axis=-1, keepdims=True),
+            "action_chains": chain,
+            "behavior_scores": scores,
+            "policy_step": jnp.full(shape, self.actor.state.step, dtype=jnp.int32),
+            "matched_gaussian": jnp.full(shape, self.actor.sampling_std_floor is not None),
+        }

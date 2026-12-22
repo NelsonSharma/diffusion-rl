@@ -5,6 +5,7 @@
 from dataclasses import dataclass
 from math import isfinite
 from numbers import Integral, Real
+from typing import Literal
 
 from ._networks import get_activation
 
@@ -109,13 +110,20 @@ class DPMDConfig:
 
 @dataclass(frozen=True)
 class DPPODiffusionConfig(_DiffusionConfig):
-    """DDPM with a linear or cosine schedule and a log-probability std floor."""
+    """FlowRL training scores by default, or a matched Gaussian at every step.
+
+    In matched_gaussian mode min_logprob_denoising_std also floors sampling
+    noise, including the final step. clip_sampler bounds the x0 estimate only.
+    """
 
     noise_schedule: str
     min_logprob_denoising_std: float
+    transition_mode: Literal["flowrl", "matched_gaussian"] = "flowrl"
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.transition_mode not in ("flowrl", "matched_gaussian"):
+            raise ValueError("transition_mode must be flowrl or matched_gaussian")
         if self.noise_schedule not in ("linear", "cosine"):
             raise ValueError("noise_schedule must be linear or cosine")
         _finite(min_logprob_denoising_std=self.min_logprob_denoising_std)

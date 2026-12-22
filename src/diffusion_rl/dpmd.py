@@ -280,6 +280,8 @@ class DPMDAgent(BaseAgent):
         check_array("action", batch.action, (B, self.act_dim))
         check_array("reward", batch.reward, (B, 1))
         check_array("terminal", batch.terminal, (B, 1))
+        if not jnp.all((batch.terminal == 0) | (batch.terminal == 1)):
+            raise ValueError("terminal must be binary")
         self.rng, self.actor, self.actor_target, self.critic, self.critic_target, self.temp, metrics = jit_update_dpmd(
             self.rng,
             self.actor,

@@ -101,3 +101,50 @@ def test_one_step_is_deterministic_given_initial_noise(dppo_config):
     first = agent.actor.sample(jax.random.PRNGKey(1), x, obs)[1]
     second = agent.actor.sample(jax.random.PRNGKey(2), x, obs)[1]
     np.testing.assert_array_equal(first, second)
+
+
+@pytest.mark.parametrize("name,clip", [("cosine", True), ("linear", False)])
+def test_matched_gaussian_sampling_and_density(dppo_config, name, clip):
+    floor = 0.45
+    cfg = replace(dppo_config.diffusion, steps=4, noise_schedule=name, clip_sampler=clip,
+                  transition_mode="matched_gaussian", min_logprob_denoising_std=floor)
+    agent = DPPOAgent(3, 2, replace(dppo_config, diffusion=cfg), seed=6)
+    obs = jnp.ones((3, 3))
+    key, start = jax.random.split(agent.rng)
+    actions, info = agent.sample_actions(obs)
+    chain = info["action_chains"]
+    np.testing.assert_array_equal(chain[:, 0], jax.random.normal(start, actions.shape))
+    np.testing.assert_array_equal(chain[:, -1], actions)
+
+    grid = np.linspace(0.001, 0.9946 if name == "cosine" else 1., 5)
+    bars = coefficients(name, grid)[0]**2
+    for k, i in enumerate(range(4, 0, -1)):
+        key, _, draw = jax.random.split(key, 3)
+        xt = chain[:, k]
+        eps = agent.actor(xt, jnp.full((3, 1), grid[i]), condition=obs)
+        x0 = (np.asarray(xt) - np.sqrt(1 - bars[i]) * np.asarray(eps)) / np.sqrt(bars[i])
+        if clip:
+            x0 = np.clip(x0, -1., 1.)
+        alpha = bars[i] / bars[i-1]
+        mean = (np.sqrt(bars[i-1]) * (1 - alpha) * x0
+                + np.sqrt(alpha) * (1 - bars[i-1]) * np.asarray(xt)) / (1 - bars[i])
+        std = max(floor, np.sqrt(1 - alpha) if i > 1 else 0.)
+        noise = np.asarray(jax.random.normal(draw, actions.shape))
+        np.testing.assert_allclose(chain[:, k+1], mean + std * noise, atol=3e-5, rtol=2e-5)
+        # With the same mean/std the standardized residual is the actual draw.
+        expected = -0.5 * np.sum(noise**2 + np.log(2 * np.pi * std**2), axis=-1)
+        np.testing.assert_allclose(info["behavior_scores"][:, k], expected, atol=2e-4)
+    np.testing.assert_array_equal(agent.rng, key)
+    # A far tail must not be censored by FlowRL's -5 score floor.
+    tail = chain.at[:, -1].add(10.)
+    scores = jit_compute_chain_log_probs(agent.actor, obs, tail, 4, floor)
+    assert (scores[:, -1] < -5.).all()
+
+    def final_score(endpoint):
+        changed = chain.at[:, -1].set(endpoint)
+        return jit_compute_chain_log_probs(agent.actor, obs, changed, 4, floor)[:, -1].sum()
+
+    # The final coordinate gradient is analytic even in the far tail.
+    gradient = jax.grad(final_score)(tail[:, -1])
+    np.testing.assert_allclose(gradient, -(np.asarray(tail[:, -1]) - mean) / floor**2,
+                               atol=2e-4, rtol=2e-5)

@@ -45,6 +45,14 @@ def test_dpmd_reference_updates(dpmd_config, parity_inputs):
         [0.60443676, 0.68293089, 0.47939739],
     ]
     batch = Batch(obs, actions, rewards, ends, obs + 1)
+    # Reconstruct the one-step target with pre-update twin Q and the critic key.
+    critic_key = jax.random.split(agent.rng, 5)[1]
+    _, next_actions = jit_sample_actions(
+        critic_key, agent.actor, agent.critic_target, batch.next_obs, 1, False
+    )
+    target_q = agent.critic_target(batch.next_obs, next_actions[:, 0]).min(axis=0)
+    backup = rewards + dpmd_config.discount * (1 - ends) * target_q
+    expected_critic_loss = jnp.mean((agent.critic(obs, actions) - backup)**2)
     for i, expected in enumerate(expected_losses):
         old_target = agent.critic_target.params
         old_reference = agent.actor_target.params
@@ -55,6 +63,8 @@ def test_dpmd_reference_updates(dpmd_config, parity_inputs):
         for key in metrics:
             np.testing.assert_array_equal(metrics[key], repeat[key])
         losses = [metrics["loss/" + name + "_loss"] for name in ("actor", "critic", "temp")]
+        if i == 0:
+            np.testing.assert_allclose(losses[1], expected_critic_loss, atol=1e-6)
         np.testing.assert_allclose(losses, expected, atol=1e-5, rtol=1e-5)
         np.testing.assert_allclose(metrics["misc/weights"], 1, atol=1e-6)
         np.testing.assert_allclose(losses[2], temp * (
