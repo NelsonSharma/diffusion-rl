@@ -1,6 +1,6 @@
 # Development roadmap, gates and status
 
-**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 implemented and tested, awaiting owner review.** Phase 3 has not started.
+**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner.** Phase 3 has not started.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
 
@@ -28,7 +28,7 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - [x] Audit DPPO clipping, final noise, scores, old-policy identity and GAE. Retain default FlowRL scores, implement the approved matched Gaussian option, require saved step scores and bootstrap timeouts from the final observation.
 - [x] Validate the supported settings and reject invalid counts, nonfinite settings, unsupported modes, bad shapes and inconsistent rollout metadata. See [the interface](DESIGN.md#current-interface).
 
-**Gate met on synthetic CPU inputs.** Both agents initialize, sample reproducibly and update with finite metrics on the tested cases. The unchanged default transition behavior and approved departures are recorded in [D15–D18](DECISIONS.md#phase-2-decisions). Owner acceptance remains pending.
+**Gate met on synthetic CPU inputs.** Both agents initialize, sample reproducibly and update with finite metrics on the tested cases. The unchanged default transition behavior and approved departures are recorded in [D15–D18](DECISIONS.md#phase-2-decisions).
 
 ### Phase 2 verification record
 
