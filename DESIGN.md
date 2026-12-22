@@ -1,14 +1,29 @@
 # Core architecture
 
-## Phase 1 interface
+## Current interface
 
-The public imports are listed in [__init__.py](src/diffusion_rl/__init__.py). The design below describes the longer-term target. Phase 1 implements the following subset.
+The public imports are listed in [__init__.py](src/diffusion_rl/__init__.py). The design below describes the longer-term target. Phase 2 implements the following subset.
 
 - Construct `DPMDAgent(obs_dim, act_dim, cfg, seed)` or `DPPOAgent(obs_dim, act_dim, cfg, seed)` with positive vector dimensions, the corresponding frozen config and an integer seed. Use the matching diffusion config. Choose separate critic and denoiser MLP widths and activations (`relu`, `elu`, `mish`, `silu`, `tanh`). The observation MLP remains (128, 128). Time uses learnable Fourier features of even width and the upstream Mish projection. No new backbones or custom-module API.
 - Pass float32 observations `[B,O]` to `sample_actions`. It advances the agent RNG and returns a continuous float32 action `[B,A]` plus metadata. DPMD takes `deterministic=False` for a single draw. Its default ranks stochastic candidates. DPPO draws one chain per observation. `clip_sampler` clips the estimated clean action to `[x_min,x_max]` inside each step. The raw output has no additional hard bounds or rescaling.
 - `train_step(batch, step)` for DPMD and `train_step(rollout, step)` for DPPO update the agent in place and return scalar metrics. The upstream `step` argument remains for caller compatibility. DPMD uses its internal counter. Call these stateful methods outside JIT. The internal numerical kernels are jitted. Shapes and static settings such as denoising counts can trigger recompilation. Rebuild to change config. No checkpoint or complete restart API yet.
 - Supply DPMD `Batch(obs, action, reward, terminal, next_obs)` in float32. Use action coordinates consistent with the critic. Reward and terminal are `[B,1]`. A true termination has terminal 1. For a time limit use 0 and the actual final observation before reset.
-- Supply DPPO `RolloutBatch` with time-major float32 observations and next observations `[T,B,O]`, actions `[T,B,A]`, rewards and separate binary terminated and truncated flags `[T,B,1]`. Keep the sampled chain from the same unchanged actor in `extras["action_chains"]` with shape `[T,B,K+1,A]` for K denoising steps. Call the update once per fresh rollout. The caller owns policy identity and flag values. For complete minibatches choose a divisor of T times B. See [algorithm caveats](ALGORITHMS.md#phase-1-behavior-and-open-questions).
+- Supply DPPO `RolloutBatch` with float32 observations and next observations `[T,B,O]`, sampled actions `[T,B,A]`, rewards and separate binary terminated and truncated flags `[T,B,1]`. At a time limit, supply the final next observation before reset. Both flags cut the GAE trace. Only termination suppresses the value bootstrap. If both flags are set, termination wins.
+- Use one unchanged behavior actor per rollout. Keep every sampling metadata field and stack along the leading time dimension, for example `extras = jax.tree.map(lambda *xs: jnp.stack(xs), *step_infos)`. Submit each rollout once. The implementation freezes the saved scores across every minibatch and epoch. Choose a divisor of T times B for complete coverage. FlowRL's shuffle and floor division discard a remainder each epoch.
+
+### DPPO rollout metadata
+
+K is the number of denoising steps. A single sampling call returns the shapes below without the leading T axis.
+
+| Key | Shape and dtype | Contract |
+|---|---|---|
+| `action_chains` | [T,B,K+1,A] float32 | Initial Gaussian noise through final sampled action, in generation order |
+| `behavior_scores` | [T,B,K] float32 | One frozen score for each consecutive pair. Its meaning depends on [transition mode](ALGORITHMS.md#continuous-diffusion-and-dppo). |
+| `policy_step` | [T,B,1] int32 | Actor optimizer step at collection, checked against the current agent |
+| `matched_gaussian` | [T,B,1] bool | True only for matched sampling, checked against the actor |
+| `log_prob` | [T,B,1] float32 | Optional diagnostic mean over K scores, unused in updates |
+
+Phase 1 chain-only batches must be recollected. Host checks reject missing fields, stale or mixed steps, mode mismatches, nonfinite scores, nonbinary flags and actions differing from the chain endpoint. These checks synchronize with the device. The caller remains responsible for actor identity. Two learners at the same optimizer step can have different weights. Do not combine learners or modify parameters manually during collection. If an application transforms actions, preserve the original chain and endpoint for DPPO.
 
 ## 1. Dependency boundary
 

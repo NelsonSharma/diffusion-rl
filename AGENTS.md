@@ -44,4 +44,4 @@ Treat these documents as the design baseline. Explicit later instructions from t
 
 ## Continuing development
 
-Use ROADMAP.md to identify the accepted baseline and the gate for the requested phase. Work only within the owner's authorized scope. Keep documentation current with implemented behavior, unresolved issues, deviations from upstream and actual test results. Record owner acceptance separately from implementation and test status.
+Use ROADMAP.md to identify the accepted baseline and the gate for the requested phase. Work only within the owner's authorized scope. Do not start a benchmark, discrete research variant, or a broad rewrite. Keep documentation current with implemented behavior, unresolved issues, deviations from upstream and actual test results. Record owner acceptance separately from implementation and test status.

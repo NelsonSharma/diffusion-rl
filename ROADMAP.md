@@ -1,6 +1,6 @@
 # Development roadmap, gates and status
 
-**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. Phase 2 is in progress.
+**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 implemented and tested, awaiting owner review.** Phase 3 has not started.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
 
@@ -20,14 +20,23 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - Built a source archive and pure Python wheel. Checked both licenses in the wheel against the repository and the FlowRL notice against its pinned LICENSE. The wheel contains only `diffusion_rl` modules and distribution metadata.
 - Tested Linux x86-64 CPU with CPython 3.11.18, JAX and jaxlib 0.5.3, Flax 0.10.5, Optax 0.2.5, NumPy 1.26.4 and pytest 8.4.2. See [CPU constraints](constraints-cpu.txt) and [install instructions](README.md#cpu-installation-and-checks). The runtime-only wheel imported in a fresh environment without FlowRL, simulator libraries, logging services or CUDA packages. `uv pip check` passed before and after installing test requirements. A separate clean pip installation following the README also passed `pip check` and all five tests.
 - The initial run passed five tests with a Flax warning about an ignored DPMD critic keyword. Removed the unused keyword. **5 passed** with `python -m pytest -q -W error` on the editable installation and `python -I -m pytest -q -W error` on the installed wheel. These cover isolated imports and exports, invalid config, DPMD single-candidate vector shape, CPU sampling and one synthetic update per agent with finite metrics. The smoke tests also check DPMD reward shape rejection and DPPO chain dimensions and final action.
-- Open for later work are the [DPPO score, snapshot and timeout questions](ALGORITHMS.md#phase-1-behavior-and-open-questions), controlled source and paper comparisons, broader config and shape validation, complete learner serialization and accelerator verification. No upstream training run, simulator test, benchmark, discrete adaptation or new network was undertaken.
+- Phase 1 deferred the [DPPO score, snapshot and timeout questions](ALGORITHMS.md#continuous-diffusion-and-dppo), controlled source and paper comparisons, broader config and shape validation, complete learner serialization and accelerator verification. No upstream training run, simulator test, benchmark, discrete adaptation or new network was undertaken.
 
 ## Phase 2 — Continuous diffusion and initial algorithm parity
-- [ ] Validate forward noise coefficients, schedules, shapes, grid, reverse transitions and solver outputs on tiny deterministic-key/synthetic examples.
-- [ ] Preserve and test DPMD and DPPO update mechanisms; compare source/official paper and upstream small-batch outputs under controlled params/keys where feasible.
-- [ ] Audit DPPO probability computation vs sampler, deterministic final step, clipping, policy snapshots, behavior metadata and GAE masks; document exact variant, do not silently switch objectives.
-- [ ] Expose verified configs; reject unsupported combinations rather than silently ignore fields.
-Gate: each initial algorithm can initialize, sample, update on supplied synthetic data, returns finite metrics; verified reproducibility and documented expected shapes, original semantics and limitations.
+- [x] Validate forward coefficients, linear and cosine schedules, grid, broadcasting, randomness, DDPM reverse transitions and history on controlled synthetic inputs.
+- [x] Verify DPMD and DPPO updates against the pinned code. Compare the relevant equations and assumptions with the original papers and author implementations. See [comparisons and deviations](UPSTREAM.md#phase-2-comparisons).
+- [x] Audit DPPO clipping, final noise, scores, old-policy identity and GAE. Retain default FlowRL scores, implement the approved matched Gaussian option, require saved step scores and bootstrap timeouts from the final observation.
+- [x] Validate the supported settings and reject invalid counts, nonfinite settings, unsupported modes, bad shapes and inconsistent rollout metadata. See [the interface](DESIGN.md#current-interface).
+
+**Gate met on synthetic CPU inputs.** Both agents initialize, sample reproducibly and update with finite metrics on the tested cases. The unchanged default transition behavior and approved departures are recorded in [D15–D18](DECISIONS.md#phase-2-decisions). Owner acceptance remains pending.
+
+### Phase 2 verification record
+
+- On Linux x86-64, CPython 3.11.18 and the same [CPU constraints](constraints-cpu.txt), `python -m pytest -q -W error` passed **42 tests** on the editable install. A separate clean environment installed the built wheel and test dependencies. `uv pip check` and `python -I -m pytest -q -W error` passed there too (**42 tests**). Both packaged license files matched. No new dependencies.
+- One initial float64 reference check differed from the float32 cosine score by 5.98e-5 at the high-noise endpoint. The small signal coefficient magnifies rounding. The test now uses relative tolerance 2e-5 and absolute tolerance 1e-5 instead of absolute tolerance 5e-5 alone. No algorithm change was made for this test.
+- Direct fixed-key comparison with the pin gave exact DPMD agreement through three updates. The DPPO example without timeouts matched sampling exactly and stayed within 6e-8 absolute error on metrics and numerical learner state. Tests also check DPMD reference cadence, target EMA, temperature, the twin-Q backup, and sampled-vector selection.
+- Independent checks cover matched Gaussian means, noise and log densities, uncensored tail gradients, frozen denominators, ratio clipping, clipped value loss, minibatches, terminal/timeout masks, optimizer steps and stale-rollout rejection. The public API now requires fresh DPPO metadata. See [migration notes](README.md).
+- These tests establish small-case correctness and regression coverage. The default DPPO scores remain approximate, the caller must ensure a single behavior policy and correct final observations, and the matched sampler can exceed action bounds. No claim of universal parity, long-run stability, GPU execution or benchmark performance. Full checkpointing and model generalization remain deferred.
 
 ## Phase 3 — Model/interface generalization
 - [ ] Separate noise predictor, conditioning/time embedding, Q/V backbone and role-specific head choices.

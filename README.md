@@ -2,7 +2,9 @@
 
 A standalone Python/JAX library for online reinforcement learning with **continuous diffusion policies**. The library provides algorithms and reusable mathematical, neural-network and state/data components. Applications own environments, collection loops, experiment budgets, evaluation and benchmarking.
 
-**Phase 1 review.** The experimental `diffusion_rl` package contains continuous DPMD and DPPO with the upstream MLP and DDPM paths. Synthetic CPU smoke tests cover import, sampling and one update per agent. Mathematical parity and training performance remain unverified. See [known limitations](ALGORITHMS.md#phase-1-behavior-and-open-questions) before using DPPO.
+**Phase 2 review.** Phase 1 was accepted and merged. The experimental package supports continuous DPMD and DPPO with MLPs and DDPM sampling. CPU tests compare small synthetic updates with pinned FlowRL. See [the verification record](ROADMAP.md#phase-2-verification-record) for the limits of those checks.
+
+**DPPO migration.** Collect fresh rollouts and stack the metadata returned by `sample_actions`. Chain-only batches from Phase 1 lack the required per-step behavior scores. Supply the final pre-reset observation at time limits. The default `transition_mode="flowrl"` preserves the upstream sampling and approximate scoring rules. Set `transition_mode="matched_gaussian"` in `DPPODiffusionConfig` for stochastic transitions with matching joint Gaussian log densities, including the last step. See [transition laws and limitations](ALGORITHMS.md#continuous-diffusion-and-dppo).
 
 ## CPU installation and checks
 
@@ -15,7 +17,7 @@ python3.11 -m venv .venv
 .venv/bin/python -m pytest -q -W error
 ```
 
-[tests/test_smoke.py](tests/test_smoke.py) shows both constructors and the required input arrays. The small configurations are test fixtures. See [DESIGN.md](DESIGN.md#phase-1-interface) for sampling, state and rollout requirements.
+[Test settings](tests/conftest.py) and [smoke examples](tests/test_smoke.py) show both constructors and the required input arrays. The small configurations are test fixtures. See [DESIGN.md](DESIGN.md#current-interface) for sampling, state and rollout requirements.
 
 For optional GPU use, follow [JAX installation guidance](https://docs.jax.dev/en/latest/installation.html) in a separate compatible environment, keeping JAX at 0.5.3. FlowRL uses `jax[cuda12]==0.5.3`. Accelerator installation and execution have not been tested here.
 

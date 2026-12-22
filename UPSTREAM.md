@@ -8,6 +8,30 @@
 - License: MIT, copyright (c) 2022 typoverflow. Full exact notice in THIRD_PARTY_NOTICES.md. Check source headers and transitive third-party notices before import. Keep attribution and record the original paths plus modifications.
 - Phase 1 fetched the exact commit by SHA over Git HTTPS, checked out detached HEAD, verified a clean checkout and ran `git fsck --full`. The root tree is `6624db395c50dd32a0d121029b8ddf6ae7fc307d` (242 tracked files). The committer time matches the pin. The upstream package identifies itself as 0.2.0.
 
+## Phase 2 comparisons
+
+### Controlled CPU comparison
+
+The reference was the pinned FlowRL tree above. A separate source export disabled eager imports in the online agent and online/offline config initializers, removed unused OmegaConf imports in the two base config files and omitted the unused GaussianActor import in `ppo.py`. No agent or helper computation was edited there. FlowRL emitted its known ignored-vmap-keyword warning. The local package and tests do not depend on that checkout.
+
+To reproduce the inputs, see [the CPU fixtures](tests/conftest.py), [DPMD assertions](tests/test_dpmd.py) and [DPPO assertions](tests/test_dppo.py). Both agents used seed 0, four observations of width four, action width two, hidden widths (8,), Fourier width four and the same initialization and sampling keys. For upstream, set the top-level backbone to `mlp`, use the fixture settings, and pass `next_action=None` for DPMD. For DPPO set both rollout dimensions to 2 and supply the upstream inactive clip base/rate 0.001 and 3. The DPPO comparison used four denoising steps, two epochs, two minibatches, default FlowRL scores, and no timeouts.
+
+- A side-by-side run compared every numerical leaf of the initial model states, sampled actions, shared sampling metadata, metrics, learner RNG, dropout keys, optimizer steps, slots and parameters, including target/reference models and temperature where applicable.
+- Initialization and sampling matched exactly. Across three DPMD updates on the same batch the maximum absolute difference was zero. For one DPPO rollout the maximum absolute differences were 5.96e-8 for metrics and 2.98e-8 for state. Phase 1 rescoring had matched exactly on this case. The new code uses saved collection scores. The tests retain selected reference outputs with float32 tolerances, independently of FlowRL.
+- These comparisons cover the stated examples only. The matched mode and corrected timeout rule intentionally depart from the pin. Tests reconstruct the transition equations from the schedule and random draws and check GAE with known values. See [the transition table](ALGORITHMS.md#continuous-diffusion-and-dppo).
+
+### Papers and author implementations
+
+The paper checks used full-text readings of the cited PDFs. The author code was inspected separately. No code was copied from these two repositories or executed for numerical comparison.
+
+**DPMD.** [Ma et al., ICML 2025](https://arxiv.org/abs/2502.00361), §2.1 Eqs. 1–2 and §4.1.1 Eq. 13 derive an exponential Q tilt of a reference policy and reweighted denoising score matching. Eq. 16 discusses best-of-M selection. Appendix C.1.1 Eq. 28 uses a Bellman target without a policy entropy term. FlowRL preserves these broad mechanisms. The paper's practical Algorithm 1 uses running Q statistics. FlowRL instead normalizes finite particle weights per state, caps squared epsilon error, uses twin critics, periodically copies the reference and fits temperature using a target KL and particle entropy. These are implementation choices.
+
+The [authors' DPMD implementation at a50cf41](https://github.com/mahaitongdae/diffusion_policy_online_rl/blob/a50cf41167b8d1ce89487f00684ac4d4691b090d/relax/algorithm/dpmd.py) uses next-state policy samples, scaled rewards, clipped Q-based exponential weights with running statistics, and delayed updates including a Gaussian exploration entropy approximation. Its `relax/utils/diffusion.py` uses a weighted squared-error loss. The extraction retains the pinned FlowRL computations. It does not reproduce the authors' complete training procedure.
+
+**DPPO.** [Ren et al., ICLR 2025](https://doi.org/10.48550/arXiv.2409.00588), Eqs. 3.3 and 4.1, §§4.2–4.3 and Appendix B describe Gaussian reverse transitions, old-policy ratios at each step, a state-only baseline and denoising discounts. The paper allows distinct exploration and probability floors. The opt-in mode uses one shared floor so the sampled transition and scored Gaussian agree. This choice and the explicit timeout mask are local decisions. The paper does not prescribe this exact timeout handling.
+
+The [authors' DPPO code at cc7234a](https://github.com/irom-princeton/dppo/tree/cc7234ad7ff39a8f32de3af903606723a16f0648/model/diffusion) uses a shared mean, separate std floors and stochastic DDPM training steps in `diffusion_vpg.py`. It also clips random draws and can clamp final actions. In `diffusion_ppo.py` it clips coordinate scores before averaging them, applies advantage quantiles and varies the PPO clip by denoising index. The package uses single action vectors and constant ratio clipping. The FlowRL default clamps the coordinate sum. The matched mode uses the full uncensored joint Gaussian log density. Neither mode adds action chunks, pretraining, noise truncation or an output clamp.
+
 ## Phase 1 source manifest
 
 Paths below are relative to the pinned repository. Each SHA is a Git blob ID from `git ls-tree -r HEAD` in that checkout. Local Python paths are relative to `src/diffusion_rl/`. The import paths, type hints, validation, comments and module boundaries have been adapted for this package.
