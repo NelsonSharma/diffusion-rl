@@ -5,7 +5,7 @@
 import jax
 import jax.numpy as jnp
 
-from .config import DPMDConfig, DPPOConfig
+from .config import DPMDConfig, DPPOConfig, _count
 
 
 def check_array(name: str, array: jax.Array, shape: tuple[int, ...]) -> None:
@@ -17,8 +17,8 @@ def check_array(name: str, array: jax.Array, shape: tuple[int, ...]) -> None:
 
 class BaseAgent:
     def __init__(self, obs_dim: int, act_dim: int, cfg: DPMDConfig | DPPOConfig, seed: int) -> None:
-        if obs_dim <= 0 or act_dim <= 0:
-            raise ValueError("obs_dim and act_dim must be positive")
+        _count("obs_dim", obs_dim)
+        _count("act_dim", act_dim)
         self.obs_dim = obs_dim
         self.act_dim = act_dim
         self.cfg = cfg
