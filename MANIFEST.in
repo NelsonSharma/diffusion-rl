@@ -1,1 +1,2 @@
 include *.md constraints-cpu.txt
+include tests/*.py
