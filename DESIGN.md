@@ -2,14 +2,45 @@
 
 ## Current interface
 
-The public imports are listed in [__init__.py](src/diffusion_rl/__init__.py). The design below describes the longer-term target. Phase 2 implements the following subset.
+The [agent and data imports](src/diffusion_rl/__init__.py) are unchanged. Phase 3 adds [network specifications](src/diffusion_rl/networks.py), role injection and explicit capability checks. Sections 1–8 include longer-term design goals.
 
-- Construct `DPMDAgent(obs_dim, act_dim, cfg, seed)` or `DPPOAgent(obs_dim, act_dim, cfg, seed)` with positive vector dimensions, the corresponding frozen config and an integer seed. Use the matching diffusion config. Choose separate critic and denoiser MLP widths and activations (`relu`, `elu`, `mish`, `silu`, `tanh`). The observation MLP remains (128, 128). Time uses learnable Fourier features of even width and the upstream Mish projection. No new backbones or custom-module API.
+- Construct `DPMDAgent(obs_dim, act_dim, cfg, seed)` or `DPPOAgent(obs_dim, act_dim, cfg, seed)` with positive vector dimensions, the corresponding frozen config and an integer seed. Use the matching diffusion config. Call `AgentClass.capabilities.check(...)` to check a requested space or model before construction. Both classes require vector observations, continuous actions, epsilon prediction and DDPM. The critic is `twin_scalar_q` for DPMD or `scalar_v` for DPPO. `capabilities.batch_type` and `required_extras` describe data requirements.
 - Pass float32 observations `[B,O]` to `sample_actions`. It advances the agent RNG and returns a continuous float32 action `[B,A]` plus metadata. DPMD takes `deterministic=False` for a single draw. Its default ranks stochastic candidates. DPPO draws one chain per observation. `clip_sampler` clips the estimated clean action to `[x_min,x_max]` inside each step. The raw output has no additional hard bounds or rescaling.
 - `train_step(batch, step)` for DPMD and `train_step(rollout, step)` for DPPO update the agent in place and return scalar metrics. The upstream `step` argument remains for caller compatibility. DPMD uses its internal counter. Call these stateful methods outside JIT. The internal numerical kernels are jitted. Shapes and static settings such as denoising counts can trigger recompilation. Rebuild to change config. No checkpoint or complete restart API yet.
 - Supply DPMD `Batch(obs, action, reward, terminal, next_obs)` in float32. Use action coordinates consistent with the critic. Reward and terminal are `[B,1]`. A true termination has terminal 1. For a time limit use 0 and the actual final observation before reset.
 - Supply DPPO `RolloutBatch` with float32 observations and next observations `[T,B,O]`, sampled actions `[T,B,A]`, rewards and separate binary terminated and truncated flags `[T,B,1]`. At a time limit, supply the final next observation before reset. Both flags cut the GAE trace. Only termination suppresses the value bootstrap. If both flags are set, termination wins.
 - Use one unchanged behavior actor per rollout. Keep every sampling metadata field and stack along the leading time dimension, for example `extras = jax.tree.map(lambda *xs: jnp.stack(xs), *step_infos)`. Submit each rollout once. The implementation freezes the saved scores across every minibatch and epoch. Choose a divisor of T times B for complete coverage. FlowRL's shuffle and floor division discard a remainder each epoch.
+
+Call `agent.validate_batch(data)` outside JIT to check a batch without changing model state or consuming keys. Training calls the same checks. A caller may draw and reuse individual DPMD transitions from external replay. `terminal` encodes the complement of the bootstrap mask, so flags for time limits need no extra field. Keep DPPO data ordered until the update computes GAE. Mixing snapshots, replaying stale transitions or shuffling time before GAE invalidates the update. Storage, collection and data selection stay with the caller.
+
+### Model configuration
+
+Use `diffusion_rl.networks.Network(family, hidden_dims, activation, ...)` for registered choices. A hidden width corresponds to one layer or residual block. Available activations are `relu`, `elu`, `mish`, `silu` and `tanh`. `build(output_dim=0)` returns a Linen feature module. Positive output dimensions add the architecture's output projection.
+
+| Family | Widths | Supported options |
+|---|---|---|
+| `mlp` | Positive widths, empty tuple for identity features or a linear projection | Optional LayerNorm, dropout, kernel and bias initializer factories |
+| `residual` | Nonempty, shortcut projection when widths change | Same options and positive integer expansion `multiplier` (default 4) |
+| `simba` | Nonempty equal widths | Positive integer `multiplier` (default 4), fixed LayerNorm and initialization |
+| `bronet` | Nonempty equal widths | Fixed LayerNorm and initialization |
+
+Use `layer_norm=True` and `0 <= dropout < 1` where supported. `kernel_init` and `bias_init` take zero-argument factories such as `nn.initializers.lecun_normal` and `nn.initializers.zeros_init`. Defaults for MLP and residual layers are orthogonal with scale √2 and zero biases. Activation affects hidden layers. An empty MLP has no hidden activation.
+
+Each role below accepts an unbound Linen module or a zero-argument factory returning one. Roles marked **network** also accept a registered `Network`. Factories run on the host at construction. Use closures for dimensions or other static arguments. A custom module receives float32 vectors as positional inputs and a `training` keyword. Return one float32 array with the same leading axes, including batch, time or candidate axes. Features need positive width. Use differentiable JAX operations that act independently per example. Custom heads must implement the stated mathematical quantity.
+
+| Setting | Inputs → output | Default |
+|---|---|---|
+| Diffusion `conditioner` **network** | Observation → features | MLP (128, 128) with the predictor activation, Mish for a custom predictor |
+| Diffusion `time_embedding` | Time of width 1 → `time_dim` | `"learnable_fourier"`, even width ≥2. Also `"positional"` with even width ≥4 and integer `max_positions` ≥2 (default 10000). Custom widths need only be positive. |
+| Diffusion `time_projection` **network** | Embedded time → features | Two Mish layers of width `time_dim` |
+| Diffusion `fusion` | Noisy action, projected time, encoded observation → features | Concatenation in that order |
+| Diffusion `predictor` **network** | Fused features → epsilon of width A | MLP using `hidden_dims`, `activation` |
+| Agent config `critic_backbone` **network** | DPMD concatenated observation and action, or DPPO observation → features | MLP using `critic_hidden_dims`, `critic_activation` |
+| Agent config `critic_head` **network** | Critic features → one scalar per example | Orthogonal dense linear map with zero bias |
+
+Set both corresponding legacy width and activation fields to `None` for an explicit predictor or critic backbone. The other fields are independent. The library supplies output widths A and 1 for registered predictors and heads. Custom modules supply their own projections. DPMD maps two critics over separate parameter and dropout keys, giving [2,...,1]. DPPO returns [...,1]. Parameter initialization and tracing check shape and dtype. They cannot certify a user module's semantics or nonzero gradients. See [examples and gradient tests](tests/test_interfaces.py).
+
+Models store trainable parameters and explicit RNGs. Initialization rejects unhandled variable collections such as BatchNorm statistics. Keep module settings static, hashable and compatible with JIT and vmap. DPMD actor regression and both critic losses run with `training=True` and split the model's dropout stream. Sampling, targets, ranking, advantage estimates and DPPO actor scoring use inference mode. Registered DPPO actor dropout is rejected. Custom DPPO actors must give deterministic outputs for fixed inputs and parameters, including during updates. Never pool over the batch or depend on the minibatch order.
 
 ### DPPO rollout metadata
 

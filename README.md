@@ -2,7 +2,7 @@
 
 A standalone Python/JAX library for online reinforcement learning with **continuous diffusion policies**. The library provides algorithms and reusable mathematical, neural-network and state/data components. Applications own environments, collection loops, experiment budgets, evaluation and benchmarking.
 
-**Phase 2 accepted.** The experimental package supports continuous DPMD and DPPO with MLPs and DDPM sampling. CPU tests compare small synthetic updates with pinned FlowRL. See [the verification record](ROADMAP.md#phase-2-verification-record) for the limits of those checks.
+**Phase 3 ready for review.** Phase 2 is the accepted baseline. Continuous DPMD and DPPO support independent registered backbones and compatible Linen modules. DDPM epsilon prediction, the original MLP defaults and both DPPO transition modes remain available. See the [CPU checks and limitations](ROADMAP.md#phase-3-verification-record).
 
 **DPPO migration.** Collect fresh rollouts and stack the metadata returned by `sample_actions`. Chain-only batches from Phase 1 lack the required per-step behavior scores. Supply the final pre-reset observation at time limits. The default `transition_mode="flowrl"` preserves the upstream sampling and approximate scoring rules. Set `transition_mode="matched_gaussian"` in `DPPODiffusionConfig` for stochastic transitions with matching joint Gaussian log densities, including the last step. See [transition laws and limitations](ALGORITHMS.md#continuous-diffusion-and-dppo).
 
@@ -20,6 +20,31 @@ python3.11 -m venv .venv
 [Test settings](tests/conftest.py) and [smoke examples](tests/test_smoke.py) show both constructors and the required input arrays. The small configurations are test fixtures. See [DESIGN.md](DESIGN.md#current-interface) for sampling, state and rollout requirements.
 
 For optional GPU use, follow [JAX installation guidance](https://docs.jax.dev/en/latest/installation.html) in a separate compatible environment, keeping JAX at 0.5.3. FlowRL uses `jax[cuda12]==0.5.3`. Accelerator installation and execution have not been tested here.
+
+## Choosing networks
+
+Given a Phase 2 DPMD config `cfg`, this selects a residual predictor, a smaller observation encoder and a Simba backbone for each Q. With an explicit predictor or critic backbone, clear the corresponding MLP shorthand to avoid conflicting settings.
+
+```python
+from dataclasses import replace
+from diffusion_rl import DPMDAgent
+from diffusion_rl.networks import Network
+
+diffusion = replace(
+    cfg.diffusion, hidden_dims=None, activation=None,
+    predictor=Network("residual", (64, 32), "silu", multiplier=2),
+    conditioner=Network("mlp", (32,), "elu"),
+    time_embedding="positional", time_dim=16,
+)
+cfg = replace(
+    cfg, diffusion=diffusion, critic_hidden_dims=None, critic_activation=None,
+    critic_backbone=Network("simba", (64, 64), "relu"),
+)
+DPMDAgent.capabilities.check(action_type="continuous", critic="twin_scalar_q")
+agent = DPMDAgent(obs_dim=4, act_dim=2, cfg=cfg, seed=0)
+```
+
+The same role settings work for DPPO with a scalar V instead of twin Q. Its actor must be deterministic given the current noisy action, time and observation. See [model contracts](DESIGN.md#model-configuration), [custom modules and batch checks](tests/test_interfaces.py) and [schedule settings](ALGORITHMS.md#schedule-settings).
 
 ## Start here
 

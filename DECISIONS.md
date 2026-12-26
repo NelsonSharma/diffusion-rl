@@ -28,14 +28,21 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - D17. Supersede the DPPO timeout and behavior rules of D13–D14 with owner approval. Require collection-time per-step scores and preserve them across epochs. Require matching actor step, mode and sampled endpoint. Bootstrap timeouts from the supplied final observation. Cut the trace on either boundary and give true termination priority. This changes the required rollout metadata for both modes.
 - D18. Keep the Phase 1 host interface and external data ownership. Validate supported config fields and batch contracts before numerical updates. The caller retains responsibility for using one learner and supplying actual final observations. The step and mode markers cannot identify arbitrary external parameter substitutions.
 
+## Phase 3 implementation choices awaiting review
+
+- D19. Retain the Phase 2 constructors, MLP defaults and explicit model RNGs. Add keyword-only role options. An explicit predictor or critic backbone replaces the corresponding pair of MLP settings. Supplying both is an error. Independent condition and time encoders, fusion and scalar heads preserve the epsilon, twin-Q and V contracts. Custom modules may use zero-argument factories. See [model configuration](DESIGN.md#model-configuration).
+- D20. Guard the existing parameter-only TrainState boundary against silent loss of custom variables. Reject unsupported collections and require trainable parameters in each complete model. DPMD training and critic updates may use dropout. DPPO actor sampling and scoring both run in inference mode. Supporting mutable collections would require explicit rules for training, inference, reference and target state.
+- D21. Make FlowRL schedule coefficients, grid exponent and valid time intervals configurable. Both agents use the same DDPM primitives. DPMD defaults to cosine with optional linear scheduling. Preserve uniform forward training times and constant DPPO ratio clipping. Keep inert clip base/rate fields absent.
+- D22. Retain D17–D18 external batch ownership. Expose class-level capabilities and the existing host validations via `validate_batch`. DPMD can reuse off-policy transitions. DPPO requires one ordered rollout per update from the current actor. No environment collector or storage dependency.
+
 ## Open (resolve before relevant work; do not block unrelated phases)
 - Confirm final package name and release licensing with the owner before a release. Retain the upstream notices.
 - Broader Python and accelerator support and a release dependency lock.
 - Final public API naming, JAX state facade and data representations; evolve from tested upstream, document stable contracts.
 - Broader numerical coverage and later algorithms, especially DACER distributional loss. The default DPPO mismatch is retained explicitly for source compatibility.
 - Additional sampler and prediction combinations require independent validation. Phase 2 covers only DDPM epsilon prediction.
-- Whether compatible custom modules need mutable collections, or initially support a narrower Flax contract.
+- Whether to extend the parameter-only model contract to mutable collections in future work.
 - Whether DPPO can support a simple discrete decoder without altered learning law and validated data/entropy semantics. Others remain continuous-only unless independently justified. No mandatory discrete support milestone.
 - Any benchmark projects, environment selections, metrics and comparison baselines belong to later separate work, not the core plan.
 
-[ROADMAP.md](ROADMAP.md) records the checks performed on the initial extraction. The broader API and network designs are still proposals.
+[ROADMAP.md](ROADMAP.md) separates implementation, verification and owner acceptance.

@@ -2,7 +2,7 @@
 
 ## Continuous diffusion and DPPO
 
-Both agents predict epsilon. For a continuous noise schedule with coefficients a(t) and s(t), forward noise gives `x_t = a(t) x_0 + s(t) epsilon`, with `a² + s² = 1`. The K-step grid is uniform from 0.001 to 0.9946 for cosine and to 1 for linear. DPMD uses cosine. DPPO supports both. The reverse scan runs from i = K to 1. Define `bar_i = a(t_i)²`, `alpha_i = bar_i / bar_(i-1)` and `beta_i = 1 - alpha_i`. The reverse mean uses FlowRL's DDPM coefficients on the current noisy action and the predicted clean action. With `clip_sampler=True`, sampling clips the clean estimate before computing this mean. No final action clamp is applied. Even with clipping, outputs can exceed the configured bounds.
+Both agents predict epsilon. For a continuous noise schedule with coefficients a(t) and s(t), forward noise gives `x_t = a(t) x_0 + s(t) epsilon`, with `a² + s² = 1`. The default K-step grid is uniform from 0.001 to 0.9946 for cosine and to 1 for linear. Both agents support both schedules. DPMD defaults to cosine. The reverse scan runs from i = K to 1. Define `bar_i = a(t_i)²`, `alpha_i = bar_i / bar_(i-1)` and `beta_i = 1 - alpha_i`. The reverse mean uses FlowRL's DDPM coefficients on the current noisy action and the predicted clean action. With `clip_sampler=True`, sampling clips the clean estimate before computing this mean. No final action clamp is applied. Even with clipping, outputs can exceed the configured bounds.
 
 Let f denote the positive `min_logprob_denoising_std` and let `u_i` equal sqrt(beta_i) for i > 1 and zero at i = 1.
 
@@ -14,6 +14,15 @@ Let f denote the positive `min_logprob_denoising_std` and let `u_i` equal sqrt(b
 Only the matched mode computes the actual conditional Gaussian log density at every transition. The default retains FlowRL's surrogate scores for reproducibility. Neither computes a marginal action likelihood. Matched mode changes the sampling distribution and can generate unbounded actions. Large policy shifts or very small floors can cause extreme ratios. Use the same mode, floor and actor throughout collection.
 
 DPPO uses `exp(new_score - behavior_score)` for each transition. An unchanged actor gives a ratio of one up to roundoff. The scalar state-value baseline, optional advantage normalization, per-step discount `gamma_denoising ** (K-1-k)` for generation index k, constant PPO ratio clipping, optional clipped value regression and optimizer gradient clipping remain as in FlowRL. Saved scores replace Phase 1 rescoring at update time. [Rollout metadata and timeout handling](DESIGN.md#dppo-rollout-metadata) are required in both modes.
+
+## Schedule settings
+
+Use the same diffusion config for forward noising, sampling, reference policies and DPPO rescoring. The reverse grid is `t_min + (t_max - t_min) * (i/K)^t_schedule_n` for i from 0 to K. The exponent must be positive and defaults to 1. DPMD still draws forward training times uniformly between the endpoints. Changing the exponent only changes the reverse grid.
+
+- For `noise_schedule="linear"`, positive `beta0` and `beta1` default to 0.1 and 20. The signal is `exp(-beta0*t/2 - (beta1-beta0)*t²/4)`.
+- For `noise_schedule="cosine"`, nonnegative `cosine_s` defaults to 0.008. The signal is `cos(π(t+s)/(2(1+s))) / cos(πs/(2(1+s)))`.
+- Set only the chosen schedule's coefficients. Require `0 < t_min < t_max`, with `t_max` at most 0.9946 for cosine (FlowRL's clipping threshold) or 1 for linear. Squared signal coefficients must remain strictly decreasing and inside (0,1) in float32. The constructor rejects degenerate grids.
+- The optional settings change coefficients within the same DDPM equations. The DPPO clipping radius remains `clip_epsilon` at every transition. The pin's commented-out schedule fields `clip_epsilon_base` and `clip_epsilon_rate` are unsupported.
 
 ## DPMD update
 

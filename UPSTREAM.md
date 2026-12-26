@@ -8,6 +8,23 @@
 - License: MIT, copyright (c) 2022 typoverflow. Full exact notice in THIRD_PARTY_NOTICES.md. Check source headers and transitive third-party notices before import. Keep attribution and record the original paths plus modifications.
 - Phase 1 fetched the exact commit by SHA over Git HTTPS, checked out detached HEAD, verified a clean checkout and ran `git fsck --full`. The root tree is `6624db395c50dd32a0d121029b8ddf6ae7fc307d` (242 tracked files). The committer time matches the pin. The upstream package identifies itself as 0.2.0.
 
+## Phase 3 model audit
+
+Rechecked the clean FlowRL pin above. These sources use the same MIT notice. The model files use Linen, JAX, local types and initialization helpers. No runtime dependency on FlowRL or new package is needed.
+
+| Source | Git blob | Reuse and changes |
+|---|---|---|
+| `flowrl/module/mlp.py` | `f447c358f005c555ea3bdd5d88b7571bb86e2c38` | Retain MLP. Extract ResidualLinear and ResidualMLP into `_residual.py`, including shortcut projection, pre-normalization and dropout order. |
+| `flowrl/module/simba.py` | `d5d3344b97d1ca27a23685275e4758bc7e53581a` | SimbaBlock and Simba in `_residual.py`. Use the equivalent Linen He initializer directly. |
+| `flowrl/module/bronet.py` | `1a03151712d8aadd6542ed6bd6d456c3645149aa` | BronetBlock and BroNet in `_residual.py`. Accept the common training flag. The layers have no stochastic path. |
+| `flowrl/module/time_embedding.py` | `fb89df8c752b5eaa62b5b2d9a0c6e81a43cc1dd7` | Add PositionalEmbedding beside LearnableFourierEmbedding in `_networks.py`. Both accept the common training flag. Require at least two frequency pairs for positional to avoid division by zero. |
+
+The [Phase 1 manifest](#phase-1-source-manifest) identifies the other reused components. The registry in `networks.py` validates equal widths for both Simba and BroNet instead of upstream assertions. The DDPM wrapper keeps the original compact time MLP and concatenation order by default. Scalar critics retain the original dense projection. DPMD passes the training flag positionally inside the lifted vmap to support independent dropout. Unsupported variable collections must reach the model boundary for validation. No parameter initialization path changed for the default agents.
+
+**Live settings.** The pin hardcodes DPMD cosine, both condition MLPs, empty schedule overrides and the grid exponent. Phase 3 passes independent model specs, schedule coefficients, endpoints and exponent through the existing primitives. DPMD linear is an explicit extension using the same continuous schedule as DPPO. The reverse grid feeds both DPPO sampling and scoring. The grid exponent never changes the uniform forward training draw. Bounds apply only when clean-estimate clipping is enabled. The optimizer decay options still require a decay duration. The caller's `step` argument remains compatibility-only. Upstream DPPO lines 148–153 leave the base/rate expression commented out, so only constant `clip_epsilon` is available. No new solver, objective or likelihood rule.
+
+**Controlled comparison.** Compared the unmodified pinned network files to local modules using seed 33, float32 inputs `arange(24).reshape(2,3,4)/24`, ReLU, widths (5,7) for MLP and residual and (5,5) for Simba and BroNet, with and without output width 2. Also tested both width-6 time embeddings on ones [2,3,1]. Parameter trees, outputs and gradients of summed outputs with respect to parameters and inputs agreed exactly on CPU. These direct comparisons used the external source export described below. The repository tests run independently of it.
+
 ## Phase 2 comparisons
 
 ### Controlled CPU comparison
