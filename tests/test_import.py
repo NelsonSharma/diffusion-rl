@@ -18,6 +18,8 @@ assert Network('mlp', (4,), 'relu').build(2).output_dim == 2
 assert set(diffusion_rl.__all__) == {
     "Batch", "RolloutBatch", "DPMDAgent", "DPPOAgent",
     "DPMDConfig", "DPMDDiffusionConfig", "DPPOConfig", "DPPODiffusionConfig",
+    "OffPolicyDiffusionConfig", "DACERAgent", "DACERConfig", "QVPOAgent", "QVPOConfig",
+    "QSMAgent", "QSMConfig", "SDACAgent", "SDACConfig", "IDEMAgent", "IDEMConfig",
 }
 excluded = {
     "flowrl", "gym", "gymnasium", "mujoco", "dm_control", "isaaclab",
