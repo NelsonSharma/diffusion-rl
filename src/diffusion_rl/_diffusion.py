@@ -13,6 +13,7 @@ from flax.struct import dataclass, field
 from flax.training.train_state import TrainState
 
 from ._model import Model
+from .config import DPMDDiffusionConfig, DPPODiffusionConfig
 from .types import PRNGKey
 
 
@@ -61,38 +62,40 @@ class ContinuousDDPM(Model):
         rng: PRNGKey,
         inputs: Sequence[jnp.ndarray],
         x_dim: int,
-        steps: int,
-        noise_schedule: str,
-        clip_sampler: bool=False,
-        x_min: Optional[float]=None,
-        x_max: Optional[float]=None,
-        epsilon: float=0.001,
+        config: DPMDDiffusionConfig | DPPODiffusionConfig,
         optimizer: Optional[optax.GradientTransformation]=None,
         clip_grad_norm: float=None,
         sampling_std_floor: float | None = None,
     ) -> 'ContinuousDDPM':
         ret = super().create(network, rng, inputs, optimizer, clip_grad_norm)
 
-        if noise_schedule == "cosine":
-            t_diffusion = (epsilon, 0.9946)
-            noise_schedule_func = cosine_noise_schedule
-        elif noise_schedule == "linear":
-            t_diffusion = (epsilon, 1.0)
-            noise_schedule_func = linear_noise_schedule
+        if config.noise_schedule == "cosine":
+            schedule = cosine_noise_schedule
+            if config.cosine_s is not None:
+                schedule = partial(schedule, s=config.cosine_s)
         else:
-            raise NotImplementedError(f"Unsupported noise schedule: {noise_schedule}")
+            schedule = linear_noise_schedule
+            if config.beta0 is not None or config.beta1 is not None:
+                schedule = partial(schedule,
+                                   beta0=0.1 if config.beta0 is None else config.beta0,
+                                   beta1=20.0 if config.beta1 is None else config.beta1)
 
-        return ret.replace(
+        actor = ret.replace(
             x_dim=x_dim,
             sampling_std_floor=sampling_std_floor,
-            steps=steps,
-            clip_sampler=clip_sampler,
-            x_min=x_min,
-            x_max=x_max,
-            t_schedule_n=1.0,
-            t_diffusion=t_diffusion,
-            noise_schedule_func=noise_schedule_func,
+            steps=config.steps,
+            clip_sampler=config.clip_sampler,
+            x_min=config.x_min,
+            x_max=config.x_max,
+            t_schedule_n=config.t_schedule_n,
+            t_diffusion=config.time_bounds,
+            noise_schedule_func=schedule,
         )
+        # A strictly increasing real grid can still collapse in float32.
+        _, bars, _, betas = actor.coefficients()
+        if not (jnp.all((bars > 0) & (bars < 1)) and jnp.all(betas[1:] > 0)):
+            raise ValueError("Schedule needs strictly decreasing float32 squared signals in (0,1)")
+        return actor
 
     @jax.jit
     def add_noise(self, rng, x0):

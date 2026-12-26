@@ -232,11 +232,7 @@ class DPPOAgent(BaseAgent):
             rng=actor_rng,
             inputs=(jnp.ones((1, act_dim)), jnp.zeros((1, 1)), jnp.ones((1, obs_dim))),
             x_dim=act_dim,
-            steps=cfg.diffusion.steps,
-            noise_schedule=cfg.diffusion.noise_schedule,
-            clip_sampler=cfg.diffusion.clip_sampler,
-            x_min=cfg.diffusion.x_min,
-            x_max=cfg.diffusion.x_max,
+            config=cfg.diffusion,
             sampling_std_floor=(
                 cfg.diffusion.min_logprob_denoising_std
                 if cfg.diffusion.transition_mode == "matched_gaussian" else None

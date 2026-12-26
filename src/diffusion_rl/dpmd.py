@@ -219,11 +219,7 @@ class DPMDAgent(BaseAgent):
             rng=actor_rng,
             inputs=(jnp.ones((1, self.act_dim)), jnp.zeros((1, 1)), jnp.ones((1, self.obs_dim)), ),
             x_dim=self.act_dim,
-            steps=cfg.diffusion.steps,
-            noise_schedule="cosine",
-            clip_sampler=cfg.diffusion.clip_sampler,
-            x_min=cfg.diffusion.x_min,
-            x_max=cfg.diffusion.x_max,
+            config=cfg.diffusion,
             optimizer=optax.adam(learning_rate=actor_lr),
         )
         self.actor_target = ContinuousDDPM.create(
@@ -231,11 +227,7 @@ class DPMDAgent(BaseAgent):
             rng=actor_rng,
             inputs=(jnp.ones((1, self.act_dim)), jnp.zeros((1, 1)), jnp.ones((1, self.obs_dim)), ),
             x_dim=self.act_dim,
-            steps=cfg.diffusion.steps,
-            noise_schedule="cosine",
-            clip_sampler=cfg.diffusion.clip_sampler,
-            x_min=cfg.diffusion.x_min,
-            x_max=cfg.diffusion.x_max,
+            config=cfg.diffusion,
         )
         self.temp = Model.create(
             PositiveTunableCoefficient(init_value=1.0),

@@ -1,24 +1,12 @@
 # Adapted from FlowRL (c) 2022 typoverflow, MIT. See THIRD_PARTY_NOTICES.md and UPSTREAM.md.
 
-"""Static settings for the extracted MLP policies. Rebuild agents to change them."""
+"""Static settings for continuous diffusion agents. Rebuild agents to change them."""
 
-from dataclasses import dataclass
-from math import isfinite
-from numbers import Integral, Real
+from dataclasses import dataclass, field
 from typing import Literal
 
 from ._networks import get_activation
-
-
-def _count(name: str, value: int, minimum: int = 1) -> None:
-    if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
-        raise ValueError(f"{name} must be an integer >= {minimum}")
-
-
-def _finite(**settings: float) -> None:
-    for name, value in settings.items():
-        if isinstance(value, bool) or not isinstance(value, Real) or not isfinite(value):
-            raise ValueError(f"{name} must be a finite real number")
+from ._validation import _count, _finite
 
 
 def _check_widths(widths: tuple[int, ...]) -> None:
@@ -35,11 +23,44 @@ class _DiffusionConfig:
     clip_sampler: bool
     x_min: float
     x_max: float
+    t_min: float = field(default=0.001, kw_only=True)
+    t_max: float | None = field(default=None, kw_only=True)
+    t_schedule_n: float = field(default=1.0, kw_only=True)
+    cosine_s: float | None = field(default=None, kw_only=True)
+    beta0: float | None = field(default=None, kw_only=True)
+    beta1: float | None = field(default=None, kw_only=True)
+
+    @property
+    def time_bounds(self) -> tuple[float, float]:
+        """Forward time interval and reverse grid endpoints."""
+        limit = 0.9946 if self.noise_schedule == "cosine" else 1.0
+        return self.t_min, limit if self.t_max is None else self.t_max
 
     def __post_init__(self) -> None:
         _check_widths(self.hidden_dims)
         get_activation(self.activation)
         _count("steps", self.steps)
+        if self.noise_schedule not in ("linear", "cosine"):
+            raise ValueError("noise_schedule must be linear or cosine")
+        lo, hi = self.time_bounds
+        _finite(t_min=lo, t_max=hi, t_schedule_n=self.t_schedule_n)
+        if not 0 < lo < hi <= 1 or self.t_schedule_n <= 0:
+            raise ValueError("Require 0 < t_min < t_max <= 1 and positive t_schedule_n")
+        if self.noise_schedule == "cosine":
+            if self.beta0 is not None or self.beta1 is not None or hi > 0.9946:
+                raise ValueError("Cosine requires t_max <= 0.9946 and no linear betas")
+            if self.cosine_s is not None:
+                _finite(cosine_s=self.cosine_s)
+                if self.cosine_s < 0:
+                    raise ValueError("cosine_s must be nonnegative")
+        else:
+            if self.cosine_s is not None:
+                raise ValueError("Linear schedule does not use cosine_s")
+            for beta in (self.beta0, self.beta1):
+                if beta is not None:
+                    _finite(beta=beta)
+                    if beta <= 0:
+                        raise ValueError("Linear betas must be positive")
         _count("time_dim", self.time_dim)
         if self.time_dim % 2:
             raise ValueError("Fourier time_dim must be positive and even")
@@ -52,12 +73,13 @@ class _DiffusionConfig:
 
 @dataclass(frozen=True)
 class DPMDDiffusionConfig(_DiffusionConfig):
-    """Cosine DDPM. Set lr_decay_steps and end_lr together for linear decay."""
+    """DDPM with cosine default. Set lr_decay_steps and end_lr together for linear decay."""
 
     lr: float
     end_lr: float | None = None
     lr_decay_steps: int | None = None
     lr_decay_begin: int = 0
+    noise_schedule: str = field(default="cosine", kw_only=True)
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -124,8 +146,6 @@ class DPPODiffusionConfig(_DiffusionConfig):
         super().__post_init__()
         if self.transition_mode not in ("flowrl", "matched_gaussian"):
             raise ValueError("transition_mode must be flowrl or matched_gaussian")
-        if self.noise_schedule not in ("linear", "cosine"):
-            raise ValueError("noise_schedule must be linear or cosine")
         _finite(min_logprob_denoising_std=self.min_logprob_denoising_std)
         if self.min_logprob_denoising_std <= 0:
             raise ValueError("min_logprob_denoising_std must be positive")
