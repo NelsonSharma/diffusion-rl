@@ -5,8 +5,8 @@
 import jax
 import jax.numpy as jnp
 
-from .config import DPMDConfig, DPPOConfig
 from ._validation import _count
+from .config import DPMDConfig, DPPOConfig
 
 
 def check_array(name: str, array: jax.Array, shape: tuple[int, ...], dtype=jnp.float32) -> None:

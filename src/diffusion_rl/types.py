@@ -58,3 +58,27 @@ class RolloutBatch:
     truncated: jnp.ndarray    # (T, B, 1) — 1 if time-limited
     terminated: jnp.ndarray   # (T, B, 1) — 1 if truly done, 0 otherwise
     extras: dict[str, jnp.ndarray] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    """Fixed contract for an agent class. Validate actual data via agent.validate_batch."""
+
+    batch_type: type[Batch] | type[RolloutBatch]
+    critic: str
+    required_extras: tuple[str, ...] = ()
+    observation_type: str = "vector"
+    action_type: str = "continuous"
+    prediction: str = "epsilon"
+    solver: str = "ddpm"
+
+    def check(self, *, observation_type: str = "vector", action_type: str = "continuous",
+              prediction: str = "epsilon", solver: str = "ddpm", critic: str | None = None) -> None:
+        """Fail before initialization if a requested model or space is unsupported."""
+        for name, requested in (("observation_type", observation_type), ("action_type", action_type),
+                                ("prediction", prediction), ("solver", solver), ("critic", critic)):
+            expected = getattr(self, name)
+            if name == "critic" and requested is None:
+                continue
+            if requested != expected:
+                raise ValueError(f"Unsupported {name} {requested!r}, expected {expected!r}")

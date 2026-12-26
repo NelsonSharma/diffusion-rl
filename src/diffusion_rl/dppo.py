@@ -16,15 +16,9 @@ from ._functional import (
     normalize_advantages,
 )
 from ._model import Model
-from ._networks import (
-    DDPMBackbone,
-    LearnableFourierEmbedding,
-    MLP,
-    ScalarCritic,
-    get_activation,
-)
 from .config import DPPOConfig
-from .types import Metric, PRNGKey, RolloutBatch
+from .networks import _actor, _critic
+from .types import Capabilities, Metric, PRNGKey, RolloutBatch
 
 
 @partial(jax.jit, static_argnames=("steps", "min_logprob_std"))
@@ -206,6 +200,9 @@ class DPPOAgent(BaseAgent):
     https://arxiv.org/abs/2409.00588
     """
     name = "DPPOAgent"
+    capabilities = Capabilities(
+        RolloutBatch, "scalar_v", ("action_chains", "behavior_scores", "policy_step", "matched_gaussian")
+    )
 
     def __init__(self, obs_dim: int, act_dim: int, cfg: DPPOConfig, seed: int) -> None:
         if not isinstance(cfg, DPPOConfig):
@@ -213,20 +210,7 @@ class DPPOAgent(BaseAgent):
         super().__init__(obs_dim, act_dim, cfg, seed)
         self.rng, actor_rng, critic_rng = jax.random.split(self.rng, 3)
 
-        actor_activation = get_activation(cfg.diffusion.activation)
-        critic_activation = get_activation(cfg.critic_activation)
-
-        backbone_def = DDPMBackbone(
-            noise_predictor=MLP(
-                hidden_dims=cfg.diffusion.hidden_dims,
-                output_dim=act_dim,
-                activation=actor_activation),
-            time_embedding=LearnableFourierEmbedding(
-                output_dim=cfg.diffusion.time_dim),
-            cond_embedding=MLP(
-                hidden_dims=(128, 128),
-                activation=actor_activation),
-        )
+        backbone_def = _actor(cfg.diffusion, act_dim)
         self.actor = ContinuousDDPM.create(
             network=backbone_def,
             rng=actor_rng,
@@ -241,12 +225,7 @@ class DPPOAgent(BaseAgent):
             clip_grad_norm=cfg.max_grad_norm,
         )
 
-        critic_def = ScalarCritic(
-            backbone=MLP(
-                hidden_dims=cfg.critic_hidden_dims,
-                activation=critic_activation,
-            ),
-        )
+        critic_def = _critic(cfg)
         self.critic = Model.create(
             critic_def,
             critic_rng,
@@ -255,12 +234,10 @@ class DPPOAgent(BaseAgent):
             clip_grad_norm=cfg.max_grad_norm,
         )
 
-    def train_step(self, rollout: RolloutBatch, step: int) -> Metric:
-        """Update in place once from a fresh RolloutBatch and return scalar metrics.
-
-        The actor must be unchanged since collection. The upstream caller's
-        step argument is accepted for compatibility.
-        """
+    def validate_batch(self, rollout: RolloutBatch) -> None:
+        """Check the fresh on-policy rollout on the host without changing learner state."""
+        if not isinstance(rollout, self.capabilities.batch_type):
+            raise TypeError("Expected RolloutBatch")
         if rollout.obs.ndim != 3:
             raise ValueError("Expected rollout observations [T,B,O]")
         T, B = rollout.obs.shape[:2]
@@ -274,7 +251,7 @@ class DPPOAgent(BaseAgent):
             check_array(name, getattr(rollout, name), (T, B, 1))
         K = self.cfg.diffusion.steps
         extras = rollout.extras
-        for name in ("action_chains", "behavior_scores", "policy_step", "matched_gaussian"):
+        for name in self.capabilities.required_extras:
             if name not in extras:
                 raise ValueError(f"Missing {name}. Keep the metadata returned by sample_actions.")
         check_array("action_chains", extras["action_chains"], (T, B, K + 1, self.act_dim))
@@ -292,6 +269,16 @@ class DPPOAgent(BaseAgent):
         for flags in (rollout.terminated, rollout.truncated):
             if not jnp.all((flags == 0) | (flags == 1)):
                 raise ValueError("terminated and truncated must be binary")
+
+    def train_step(self, rollout: RolloutBatch, step: int) -> Metric:
+        """Update in place once from a fresh RolloutBatch and return scalar metrics.
+
+        The actor must be unchanged since collection. The upstream caller's
+        step argument is accepted for compatibility.
+        """
+        self.validate_batch(rollout)
+        T, B = rollout.rewards.shape[:2]
+        batch_size = T * B // self.cfg.num_minibatches
         self.rng, self.actor, self.critic, metrics = jit_update_dppo(
             self.rng,
             self.actor,

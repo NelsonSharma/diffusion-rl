@@ -5,24 +5,25 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ._networks import get_activation
 from ._validation import _count, _finite
-
-
-def _check_widths(widths: tuple[int, ...]) -> None:
-    for width in widths:
-        _count("MLP width", width)
+from .networks import ModuleSpec, Network, NetworkSpec, _select
 
 
 @dataclass(frozen=True)
 class _DiffusionConfig:
-    hidden_dims: tuple[int, ...]
-    activation: str
+    hidden_dims: tuple[int, ...] | None
+    activation: str | None
     time_dim: int
     steps: int
     clip_sampler: bool
     x_min: float
     x_max: float
+    predictor: NetworkSpec | None = field(default=None, kw_only=True)
+    conditioner: NetworkSpec | None = field(default=None, kw_only=True)
+    time_embedding: str | ModuleSpec = field(default="learnable_fourier", kw_only=True)
+    max_positions: int | None = field(default=None, kw_only=True)
+    time_projection: NetworkSpec | None = field(default=None, kw_only=True)
+    fusion: ModuleSpec | None = field(default=None, kw_only=True)
     t_min: float = field(default=0.001, kw_only=True)
     t_max: float | None = field(default=None, kw_only=True)
     t_schedule_n: float = field(default=1.0, kw_only=True)
@@ -37,8 +38,7 @@ class _DiffusionConfig:
         return self.t_min, limit if self.t_max is None else self.t_max
 
     def __post_init__(self) -> None:
-        _check_widths(self.hidden_dims)
-        get_activation(self.activation)
+        _select(self.predictor, self.hidden_dims, self.activation, "predictor")
         _count("steps", self.steps)
         if self.noise_schedule not in ("linear", "cosine"):
             raise ValueError("noise_schedule must be linear or cosine")
@@ -62,8 +62,17 @@ class _DiffusionConfig:
                     if beta <= 0:
                         raise ValueError("Linear betas must be positive")
         _count("time_dim", self.time_dim)
-        if self.time_dim % 2:
-            raise ValueError("Fourier time_dim must be positive and even")
+        if isinstance(self.time_embedding, str):
+            if self.time_embedding not in ("learnable_fourier", "positional"):
+                raise ValueError("Unknown time embedding")
+            if self.time_dim % 2:
+                raise ValueError("Built-in time embeddings require even time_dim")
+        if self.time_embedding == "positional":
+            _count("positional time_dim", self.time_dim, minimum=4)
+            if self.max_positions is not None:
+                _count("max_positions", self.max_positions, minimum=2)
+        elif self.max_positions is not None:
+            raise ValueError("Only positional embeddings use max_positions")
         if not isinstance(self.clip_sampler, bool):
             raise TypeError("clip_sampler must be a bool")
         _finite(x_min=self.x_min, x_max=self.x_max)
@@ -101,8 +110,10 @@ class DPMDDiffusionConfig(_DiffusionConfig):
 class DPMDConfig:
     """Twin Q critics, reference particles and best-of-num_samples evaluation."""
 
-    critic_hidden_dims: tuple[int, ...]
-    critic_activation: str
+    critic_hidden_dims: tuple[int, ...] | None
+    critic_activation: str | None
+    critic_backbone: NetworkSpec | None = field(default=None, kw_only=True)
+    critic_head: NetworkSpec | None = field(default=None, kw_only=True)
     critic_lr: float
     temp_lr: float
     discount: float
@@ -115,10 +126,9 @@ class DPMDConfig:
     diffusion: DPMDDiffusionConfig
 
     def __post_init__(self) -> None:
-        _check_widths(self.critic_hidden_dims)
+        _select(self.critic_backbone, self.critic_hidden_dims, self.critic_activation, "critic backbone")
         if not isinstance(self.diffusion, DPMDDiffusionConfig):
             raise TypeError("DPMD requires DPMDDiffusionConfig")
-        get_activation(self.critic_activation)
         _count("num_samples", self.num_samples)
         _count("num_particles", self.num_particles)
         _count("old_policy_update_interval", self.old_policy_update_interval)
@@ -144,6 +154,9 @@ class DPPODiffusionConfig(_DiffusionConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        for spec in (self.predictor, self.conditioner, self.time_projection):
+            if isinstance(spec, Network) and spec.dropout:
+                raise ValueError("DPPO sampling and scoring require a deterministic actor without dropout")
         if self.transition_mode not in ("flowrl", "matched_gaussian"):
             raise ValueError("transition_mode must be flowrl or matched_gaussian")
         _finite(min_logprob_denoising_std=self.min_logprob_denoising_std)
@@ -155,8 +168,10 @@ class DPPODiffusionConfig(_DiffusionConfig):
 class DPPOConfig:
     """Reverse-chain policy optimization with a scalar value and constant clipping."""
 
-    critic_hidden_dims: tuple[int, ...]
-    critic_activation: str
+    critic_hidden_dims: tuple[int, ...] | None
+    critic_activation: str | None
+    critic_backbone: NetworkSpec | None = field(default=None, kw_only=True)
+    critic_head: NetworkSpec | None = field(default=None, kw_only=True)
     actor_lr: float
     critic_lr: float
     gamma: float
@@ -172,10 +187,9 @@ class DPPOConfig:
     diffusion: DPPODiffusionConfig
 
     def __post_init__(self) -> None:
-        _check_widths(self.critic_hidden_dims)
+        _select(self.critic_backbone, self.critic_hidden_dims, self.critic_activation, "critic backbone")
         if not isinstance(self.diffusion, DPPODiffusionConfig):
             raise TypeError("DPPO requires DPPODiffusionConfig")
-        get_activation(self.critic_activation)
         _count("num_epochs", self.num_epochs)
         _count("num_minibatches", self.num_minibatches)
         if not isinstance(self.normalize_advantage, bool) or not isinstance(self.use_clipped_value_loss, bool):

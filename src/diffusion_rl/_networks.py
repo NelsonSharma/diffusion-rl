@@ -65,7 +65,7 @@ class PositionalEmbedding(nn.Module):
     max_positions: int = 10000
 
     @nn.compact
-    def __call__(self, x: jnp.ndarray):
+    def __call__(self, x: jnp.ndarray, training: bool = False):
         half_dim = self.output_dim // 2
         f = jnp.log(self.max_positions) / (half_dim - 1)
         f = jnp.exp(jnp.arange(half_dim) * -f)
@@ -77,39 +77,57 @@ class LearnableFourierEmbedding(nn.Module):
     output_dim: int
 
     @nn.compact
-    def __call__(self, x: jnp.ndarray):
+    def __call__(self, x: jnp.ndarray, training: bool = False):
         w = self.param('kernel', nn.initializers.normal(0.2),
                         (self.output_dim // 2, x.shape[-1]), jnp.float32)
         f = 2 * jnp.pi * x @ w.T
         return jnp.concatenate([jnp.cos(f), jnp.sin(f)], axis=-1)
 
 
+def _check_output(role: str, y: jax.Array, leading: tuple[int, ...], width: int | None = None):
+    """Check static shape and dtype even during tracing, before any broadcasting."""
+    shape = getattr(y, "shape", ())
+    if not shape or shape[:-1] != leading or not shape[-1] or (width and shape[-1] != width):
+        raise ValueError(f"{role} must preserve {leading} and output width {width or '> 0'}, got {shape}")
+    if y.dtype != jnp.float32:
+        raise TypeError(f"{role} must output float32, got {y.dtype}")
+
+
 class DDPMBackbone(nn.Module):
     noise_predictor: nn.Module
-    time_embedding: nn.Module = None
-    cond_embedding: nn.Module = None
+    time_embedding: nn.Module
+    cond_embedding: nn.Module
+    time_dim: int
+    time_projection: nn.Module | None = None
+    fusion: nn.Module | None = None
 
     @nn.compact
     def __call__(
         self,
         x: jnp.ndarray,
         time: jnp.ndarray,
-        condition: Optional[jnp.ndarray] = None,
-        training: bool = False
-    ):
-        if self.time_embedding is not None:
-            time = self.time_embedding(time)
-            time = MLP(
-                hidden_dims=[time.shape[-1], time.shape[-1]],
-                activation=mish,
-            )(time)
-        if self.cond_embedding is not None:
-            condition = self.cond_embedding(condition, training=training)
-        if condition is not None:
+        condition: jnp.ndarray,
+        training: bool = False,
+    ) -> jnp.ndarray:
+        leading = x.shape[:-1]
+        time = self.time_embedding(time, training=training)
+        _check_output("time embedding", time, leading, self.time_dim)
+        # Keep the original compact MLP_0 parameter path and initialization key.
+        projection = self.time_projection
+        if projection is None:
+            projection = MLP(hidden_dims=(self.time_dim, self.time_dim), activation=mish)
+        time = projection(time, training=training)
+        _check_output("time projection", time, leading)
+        condition = self.cond_embedding(condition, training=training)
+        _check_output("conditioner", condition, leading)
+        if self.fusion is None:
             inputs = jnp.concatenate([x, time, condition], axis=-1)
         else:
-            inputs = jnp.concatenate([x, time], axis=-1)
-        return self.noise_predictor(inputs, training=training)
+            inputs = self.fusion(x, time, condition, training=training)
+            _check_output("fusion", inputs, leading)
+        eps = self.noise_predictor(inputs, training=training)
+        _check_output("epsilon predictor", eps, leading, x.shape[-1])
+        return eps
 
 
 class Ensemblize(nn.Module):
@@ -117,23 +135,24 @@ class Ensemblize(nn.Module):
     ensemble_size: int
 
     @nn.compact
-    def __call__(self, *args, **kwargs) -> jnp.ndarray:
-        def call_base(base_instance, *args, **kwargs):
-            return base_instance(*args, **kwargs)
+    def __call__(self, obs, action, training: bool = False) -> jnp.ndarray:
+        def call_base(base_instance, obs, action, training):
+            return base_instance(obs, action, training)
 
         vmap_fn = nn.vmap(
             call_base,
-            variable_axes={"params": 0},
+            variable_axes={True: 0},  # Surface all initialized collections to Model.create.
             split_rngs={"params": True, "dropout": True},
             in_axes=None,
             out_axes=0,
             axis_size=self.ensemble_size,
         )
-        return vmap_fn(self.base, *args, **kwargs)
+        return vmap_fn(self.base, obs, action, training)
 
 
 class ScalarCritic(nn.Module):
     backbone: nn.Module
+    head: nn.Module | None = None
     kernel_init: Initializer = orthogonal_init
     bias_init: Initializer = zeros_init
 
@@ -148,10 +167,13 @@ class ScalarCritic(nn.Module):
             x = obs
         else:
             x = jnp.concatenate([obs, action], axis=-1)
-        x = self.backbone(x)
-        x = nn.Dense(
-            1, kernel_init=self.kernel_init(), bias_init=self.bias_init()
-        )(x)
+        x = self.backbone(x, training=training)
+        _check_output("critic backbone", x, obs.shape[:-1])
+        if self.head is None:
+            x = nn.Dense(1, kernel_init=self.kernel_init(), bias_init=self.bias_init())(x)
+        else:
+            x = self.head(x, training=training)
+        _check_output("scalar critic head", x, obs.shape[:-1], 1)
         return x
 
 

@@ -39,7 +39,12 @@ class Model(PyTreeNode):
         clip_grad_norm: float = None
     ) -> 'Model':
         param_rng, dropout_rng = jax.random.split(rng)
-        params = network.init(param_rng, *inputs)  # params = {"params": ...}
+        variables = network.init(param_rng, *inputs)
+        unsupported = set(variables) - {"params"}
+        if unsupported:
+            raise ValueError(f"Unsupported Flax variable collections: {sorted(unsupported)}")
+        if not jax.tree.leaves(variables.get("params")):
+            raise ValueError("The complete model must have trainable parameters")
 
         if optimizer is not None:
             if clip_grad_norm:
@@ -52,7 +57,7 @@ class Model(PyTreeNode):
 
         state = TrainState.create(
             apply_fn=network.apply,
-            params=params.get("params", {}),
+            params=variables["params"],
             tx=optimizer
         )
         return cls(

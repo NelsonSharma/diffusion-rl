@@ -2,14 +2,22 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import flax.linen as nn
 from flax.linen.initializers import Initializer
 
-from ._networks import MLP, get_activation, orthogonal_init
+from ._networks import (
+    DDPMBackbone, LearnableFourierEmbedding, MLP, PositionalEmbedding,
+    ScalarCritic, get_activation, orthogonal_init,
+)
 from ._residual import BroNet, ResidualMLP, Simba
 from ._validation import _count, _finite
+
+if TYPE_CHECKING:
+    from .config import DPMDConfig, DPMDDiffusionConfig, DPPOConfig, DPPODiffusionConfig
+
+__all__ = ["Network", "ModuleSpec", "NetworkSpec"]
 
 _BACKBONES = {"mlp": MLP, "residual": ResidualMLP, "simba": Simba, "bronet": BroNet}
 
@@ -78,3 +86,61 @@ class Network:
             hidden_dims=self.hidden_dims, output_dim=output_dim,
             activation=get_activation(self.activation), **options,
         )
+
+
+ModuleSpec = nn.Module | Callable[[], nn.Module]
+NetworkSpec = Network | ModuleSpec
+
+
+def _select(spec: NetworkSpec | None, widths: tuple[int, ...] | None,
+            activation: str | None, role: str) -> NetworkSpec:
+    """Preserve the original constructor, with one unambiguous source per role."""
+    if spec is None:
+        if widths is None or activation is None:
+            raise ValueError(f"{role} requires MLP widths and activation or an explicit network")
+        return Network("mlp", tuple(widths), activation)
+    if widths is not None or activation is not None:
+        raise ValueError(f"Set the legacy widths and activation to None when supplying {role}")
+    return spec
+
+
+def _module(spec: NetworkSpec, role: str, output_dim: int = 0) -> nn.Module:
+    if isinstance(spec, Network):
+        if role in ("fusion", "time embedding"):
+            raise TypeError(f"{role} needs a custom Linen module or factory")
+        return spec.build(output_dim)
+    if not isinstance(spec, nn.Module) and callable(spec):
+        spec = spec()
+    if not isinstance(spec, nn.Module):
+        raise TypeError(f"{role} must be a Linen module or a factory returning one")
+    return spec
+
+
+def _actor(cfg: "DPMDDiffusionConfig | DPPODiffusionConfig", act_dim: int) -> DDPMBackbone:
+    predictor = _select(cfg.predictor, cfg.hidden_dims, cfg.activation, "predictor")
+    conditioner = cfg.conditioner
+    if conditioner is None:
+        activation = predictor.activation if isinstance(predictor, Network) else "mish"
+        conditioner = Network("mlp", (128, 128), activation)
+    if cfg.time_embedding == "learnable_fourier":
+        embedding = LearnableFourierEmbedding(cfg.time_dim)
+    elif cfg.time_embedding == "positional":
+        embedding = PositionalEmbedding(cfg.time_dim, 10000 if cfg.max_positions is None else cfg.max_positions)
+    else:
+        embedding = _module(cfg.time_embedding, "time embedding")
+    return DDPMBackbone(
+        noise_predictor=_module(predictor, "predictor", act_dim),
+        cond_embedding=_module(conditioner, "conditioner"),
+        time_embedding=embedding,
+        time_dim=cfg.time_dim,
+        time_projection=None if cfg.time_projection is None else _module(cfg.time_projection, "time projection"),
+        fusion=None if cfg.fusion is None else _module(cfg.fusion, "fusion"),
+    )
+
+
+def _critic(cfg: "DPMDConfig | DPPOConfig") -> ScalarCritic:
+    backbone = _select(cfg.critic_backbone, cfg.critic_hidden_dims, cfg.critic_activation, "critic backbone")
+    return ScalarCritic(
+        backbone=_module(backbone, "critic backbone"),
+        head=None if cfg.critic_head is None else _module(cfg.critic_head, "critic head", 1),
+    )

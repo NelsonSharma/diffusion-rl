@@ -11,6 +11,9 @@ def test_isolated_import():
             """
 import sys
 import diffusion_rl
+from diffusion_rl.networks import Network
+
+assert Network('mlp', (4,), 'relu').build(2).output_dim == 2
 
 assert set(diffusion_rl.__all__) == {
     "Batch", "RolloutBatch", "DPMDAgent", "DPPOAgent",

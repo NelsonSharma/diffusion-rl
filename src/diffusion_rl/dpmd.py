@@ -10,17 +10,10 @@ import optax
 from ._base import BaseAgent, check_array
 from ._diffusion import ContinuousDDPM
 from ._model import Model, ema_update
-from ._networks import (
-    DDPMBackbone,
-    Ensemblize,
-    LearnableFourierEmbedding,
-    MLP,
-    PositiveTunableCoefficient,
-    ScalarCritic,
-    get_activation,
-)
+from ._networks import Ensemblize, PositiveTunableCoefficient
 from .config import DPMDConfig
-from .types import Batch, Metric, Param, PRNGKey
+from .networks import _actor, _critic
+from .types import Batch, Capabilities, Metric, Param, PRNGKey
 
 
 def solve_normalizer_exp(q: jnp.ndarray, temp: float):
@@ -90,6 +83,7 @@ def jit_update_dpmd(
             {"params": critic_params},
             batch.obs,
             batch.action,
+            training=True,
             rngs={"dropout": dropout_rng},
         )
         critic_loss = ((q - q_target[jnp.newaxis, :])**2).mean()
@@ -178,6 +172,7 @@ class DPMDAgent(BaseAgent):
     https://arxiv.org/pdf/2502.00361
     """
     name = "DPMDAgent"
+    capabilities = Capabilities(Batch, "twin_scalar_q")
 
     def __init__(self, obs_dim: int, act_dim: int, cfg: DPMDConfig, seed: int) -> None:
         if not isinstance(cfg, DPMDConfig):
@@ -186,24 +181,7 @@ class DPMDAgent(BaseAgent):
 
         self.rng, actor_rng, critic_rng, temp_rng = jax.random.split(self.rng, 4)
 
-        actor_activation = get_activation(cfg.diffusion.activation)
-        critic_activation = get_activation(cfg.critic_activation)
-
-        # define the actor
-        backbone_def = DDPMBackbone(
-            noise_predictor=MLP(
-                hidden_dims=cfg.diffusion.hidden_dims,
-                output_dim=act_dim,
-                activation=actor_activation,
-            ),
-            time_embedding=LearnableFourierEmbedding(
-                output_dim=cfg.diffusion.time_dim
-            ),
-            cond_embedding=MLP(
-                hidden_dims=(128, 128),
-                activation=actor_activation,
-            ),
-        )
+        backbone_def = _actor(cfg.diffusion, act_dim)
         if cfg.diffusion.lr_decay_steps is not None:
             actor_lr = optax.linear_schedule(
                 init_value=cfg.diffusion.lr,
@@ -236,15 +214,7 @@ class DPMDAgent(BaseAgent):
             optimizer=optax.adam(learning_rate=cfg.temp_lr),
         )
 
-        critic_def = Ensemblize(
-            base=ScalarCritic(
-                backbone=MLP(
-                    hidden_dims=cfg.critic_hidden_dims,
-                    activation=critic_activation,
-                ),
-            ),
-            ensemble_size=2,
-        )
+        critic_def = Ensemblize(base=_critic(cfg), ensemble_size=2)
         self.critic = Model.create(
             critic_def,
             critic_rng,
@@ -260,12 +230,10 @@ class DPMDAgent(BaseAgent):
         # define tracking variables
         self._n_training_steps = 0
 
-    def train_step(self, batch: Batch, step: int) -> Metric:
-        """Update in place from one Batch and return scalar metrics.
-
-        The internal update count controls reference copies. The upstream
-        caller's step argument is accepted for compatibility.
-        """
+    def validate_batch(self, batch: Batch) -> None:
+        """Check the off-policy transition batch on the host without changing learner state."""
+        if not isinstance(batch, self.capabilities.batch_type):
+            raise TypeError("Expected Batch")
         self._check_obs(batch.obs)
         B = batch.obs.shape[0]
         check_array("next_obs", batch.next_obs, batch.obs.shape)
@@ -274,6 +242,14 @@ class DPMDAgent(BaseAgent):
         check_array("terminal", batch.terminal, (B, 1))
         if not jnp.all((batch.terminal == 0) | (batch.terminal == 1)):
             raise ValueError("terminal must be binary")
+
+    def train_step(self, batch: Batch, step: int) -> Metric:
+        """Update in place from one Batch and return scalar metrics.
+
+        The internal update count controls reference copies. The upstream
+        caller's step argument is accepted for compatibility.
+        """
+        self.validate_batch(batch)
         self.rng, self.actor, self.actor_target, self.critic, self.critic_target, self.temp, metrics = jit_update_dpmd(
             self.rng,
             self.actor,
