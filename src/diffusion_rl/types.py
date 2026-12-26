@@ -21,7 +21,7 @@ Metric = dict[str, jax.Array]
 )
 @dataclass
 class Batch:
-    """DPMD float32 transitions with leading axis B.
+    """Off-policy float32 transitions with leading axis B.
 
     Observations [B,O], actions [B,A], reward and terminal [B,1].
     Set terminal to 1 only for true termination. Supply the final next_obs

@@ -7,42 +7,19 @@ import jax
 import jax.numpy as jnp
 import optax
 
-from ._base import BaseAgent, check_array
+from ._base import OffPolicyAgent
+from ._off_policy import jit_sample_actions
 from ._diffusion import ContinuousDDPM
 from ._model import Model, ema_update
 from ._networks import Ensemblize, PositiveTunableCoefficient
 from .config import DPMDConfig
 from .networks import _actor, _critic
-from .types import Batch, Capabilities, Metric, Param, PRNGKey
+from .types import Batch, Metric, Param, PRNGKey
 
 
 def solve_normalizer_exp(q: jnp.ndarray, temp: float):
     nu = temp * jax.nn.logsumexp(q / temp, axis=-1, keepdims=True)
     return nu
-
-
-@partial(jax.jit, static_argnames=("num_samples", "best_of_n"))
-def jit_sample_actions(
-    rng: PRNGKey,
-    actor: ContinuousDDPM,
-    critic: Model,
-    obs: jnp.ndarray,
-    num_samples: int,
-    best_of_n: bool,
-) -> Tuple[PRNGKey, jnp.ndarray]:
-    B = obs.shape[0]
-    rng, xT_rng = jax.random.split(rng)
-
-    # sample
-    obs_repeat = jnp.broadcast_to(obs[:, jnp.newaxis, :], (obs.shape[0], num_samples, obs.shape[-1]))
-    xT = jax.random.normal(xT_rng, (*obs_repeat.shape[:-1], actor.x_dim))
-    rng, actions, _ = actor.sample(rng, xT, obs_repeat)
-    if best_of_n:
-        qs = critic(obs_repeat, actions)
-        qs = qs.min(axis=0).reshape(B, num_samples)
-        best_idx = qs.argmax(axis=-1)
-        actions = actions.reshape(B, num_samples, -1)[jnp.arange(B), best_idx]
-    return rng, actions
 
 
 @partial(jax.jit, static_argnames=("discount", "target_kl", "num_particles", "ema", "additive_noise"))
@@ -166,13 +143,12 @@ def jit_update_dpmd(
     }
 
 
-class DPMDAgent(BaseAgent):
+class DPMDAgent(OffPolicyAgent):
     """
     Diffusion Policy Mirror Descent (DPMD)
     https://arxiv.org/pdf/2502.00361
     """
     name = "DPMDAgent"
-    capabilities = Capabilities(Batch, "twin_scalar_q")
 
     def __init__(self, obs_dim: int, act_dim: int, cfg: DPMDConfig, seed: int) -> None:
         if not isinstance(cfg, DPMDConfig):
@@ -229,19 +205,6 @@ class DPMDAgent(BaseAgent):
 
         # define tracking variables
         self._n_training_steps = 0
-
-    def validate_batch(self, batch: Batch) -> None:
-        """Check the off-policy transition batch on the host without changing learner state."""
-        if not isinstance(batch, self.capabilities.batch_type):
-            raise TypeError("Expected Batch")
-        self._check_obs(batch.obs)
-        B = batch.obs.shape[0]
-        check_array("next_obs", batch.next_obs, batch.obs.shape)
-        check_array("action", batch.action, (B, self.act_dim))
-        check_array("reward", batch.reward, (B, 1))
-        check_array("terminal", batch.terminal, (B, 1))
-        if not jnp.all((batch.terminal == 0) | (batch.terminal == 1)):
-            raise ValueError("terminal must be binary")
 
     def train_step(self, batch: Batch, step: int) -> Metric:
         """Update in place from one Batch and return scalar metrics.

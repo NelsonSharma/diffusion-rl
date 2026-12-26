@@ -8,14 +8,14 @@ import flax.linen as nn
 from flax.linen.initializers import Initializer
 
 from ._networks import (
-    DDPMBackbone, LearnableFourierEmbedding, MLP, PositionalEmbedding,
+    DDPMBackbone, GaussianCritic, LearnableFourierEmbedding, MLP, PositionalEmbedding,
     ScalarCritic, get_activation, orthogonal_init,
 )
 from ._residual import BroNet, ResidualMLP, Simba
 from ._validation import _count, _finite
 
 if TYPE_CHECKING:
-    from .config import DPMDConfig, DPMDDiffusionConfig, DPPOConfig, DPPODiffusionConfig
+    from .config import DPMDConfig, OffPolicyDiffusionConfig, DPPOConfig, DPPODiffusionConfig, _OffPolicyConfig
 
 __all__ = ["Network", "ModuleSpec", "NetworkSpec"]
 
@@ -116,7 +116,7 @@ def _module(spec: NetworkSpec, role: str, output_dim: int = 0) -> nn.Module:
     return spec
 
 
-def _actor(cfg: "DPMDDiffusionConfig | DPPODiffusionConfig", act_dim: int) -> DDPMBackbone:
+def _actor(cfg: "OffPolicyDiffusionConfig | DPPODiffusionConfig", act_dim: int) -> DDPMBackbone:
     predictor = _select(cfg.predictor, cfg.hidden_dims, cfg.activation, "predictor")
     conditioner = cfg.conditioner
     if conditioner is None:
@@ -138,9 +138,11 @@ def _actor(cfg: "DPMDDiffusionConfig | DPPODiffusionConfig", act_dim: int) -> DD
     )
 
 
-def _critic(cfg: "DPMDConfig | DPPOConfig") -> ScalarCritic:
+def _critic(cfg: "DPMDConfig | DPPOConfig | _OffPolicyConfig", *,
+            gaussian: bool = False) -> ScalarCritic | GaussianCritic:
     backbone = _select(cfg.critic_backbone, cfg.critic_hidden_dims, cfg.critic_activation, "critic backbone")
-    return ScalarCritic(
+    critic = GaussianCritic if gaussian else ScalarCritic
+    return critic(
         backbone=_module(backbone, "critic backbone"),
-        head=None if cfg.critic_head is None else _module(cfg.critic_head, "critic head", 1),
+        head=None if cfg.critic_head is None else _module(cfg.critic_head, "critic head", 2 if gaussian else 1),
     )

@@ -81,7 +81,7 @@ class _DiffusionConfig:
 
 
 @dataclass(frozen=True)
-class DPMDDiffusionConfig(_DiffusionConfig):
+class OffPolicyDiffusionConfig(_DiffusionConfig):
     """DDPM with cosine default. Set lr_decay_steps and end_lr together for linear decay."""
 
     lr: float
@@ -104,6 +104,11 @@ class DPMDDiffusionConfig(_DiffusionConfig):
             _finite(end_lr=self.end_lr)
             if self.end_lr < 0:
                 raise ValueError("Decay requires nonnegative end_lr")
+
+
+@dataclass(frozen=True)
+class DPMDDiffusionConfig(OffPolicyDiffusionConfig):
+    """DPMD's existing actor configuration."""
 
 
 @dataclass(frozen=True)
@@ -205,3 +210,142 @@ class DPPOConfig:
             _finite(max_grad_norm=self.max_grad_norm)
             if self.max_grad_norm <= 0:
                 raise ValueError("max_grad_norm must be positive or None")
+
+
+@dataclass(frozen=True, kw_only=True)
+class _OffPolicyConfig:
+    critic_hidden_dims: tuple[int, ...] | None
+    critic_activation: str | None
+    critic_lr: float
+    discount: float
+    ema: float
+    diffusion: OffPolicyDiffusionConfig
+    critic_backbone: NetworkSpec | None = None
+    critic_head: NetworkSpec | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.diffusion, OffPolicyDiffusionConfig):
+            raise TypeError("Expected OffPolicyDiffusionConfig")
+        _select(self.critic_backbone, self.critic_hidden_dims, self.critic_activation, "critic backbone")
+        _finite(critic_lr=self.critic_lr, discount=self.discount, ema=self.ema)
+        if self.critic_lr <= 0 or not (0 <= self.discount <= 1 and 0 <= self.ema <= 1):
+            raise ValueError("Require positive critic_lr and discount and ema in [0,1]")
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ScoreConfig(_OffPolicyConfig):
+    num_samples: int
+    temp: float
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _count("num_samples", self.num_samples)
+        _finite(temp=self.temp)
+        if self.temp <= 0:
+            raise ValueError("temp must be positive")
+
+
+@dataclass(frozen=True, kw_only=True)
+class QSMConfig(_ScoreConfig):
+    """Twin target Q gradients. exploration_std applies only to behavior draws."""
+
+    exploration_std: float = 0.1
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _finite(exploration_std=self.exploration_std)
+        if self.exploration_std < 0:
+            raise ValueError("exploration_std must be nonnegative")
+
+
+@dataclass(frozen=True, kw_only=True)
+class IDEMConfig(QSMConfig):
+    """FlowRL's iDEM adaptation with reverse proposals in [-1,1]."""
+
+    num_reverse_samples: int
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _count("num_reverse_samples", self.num_reverse_samples)
+        if (self.diffusion.x_min, self.diffusion.x_max) != (-1, 1):
+            raise ValueError("iDEM reverse sampling requires [-1,1] coordinates")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SDACConfig(_ScoreConfig):
+    """Soft Q weighting over reverse samples with bounds spanning zero."""
+
+    num_reverse_samples: int
+    critic_ensemble_size: int = 2
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _count("num_reverse_samples", self.num_reverse_samples)
+        _count("critic_ensemble_size", self.critic_ensemble_size)
+        if not self.diffusion.x_min <= 0 <= self.diffusion.x_max or self.diffusion.x_min == self.diffusion.x_max:
+            raise ValueError("SDAC reverse bounds must span zero with positive width")
+
+
+@dataclass(frozen=True, kw_only=True)
+class QVPOConfig(_OffPolicyConfig):
+    """Advantage-weighted training. Negative entropy_coef disables augmentation."""
+
+    num_behavior_samples: int
+    num_evaluate_samples: int
+    num_train_samples: int
+    entropy_coef: float
+    reweight: Literal["adv"] = "adv"
+    clip_grad_norm: float | None = None
+    entropy_num_samples: int = 10
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _count("num_behavior_samples", self.num_behavior_samples)
+        _count("num_evaluate_samples", self.num_evaluate_samples)
+        _count("num_train_samples", self.num_train_samples, minimum=2)
+        _count("entropy_num_samples", self.entropy_num_samples)
+        _finite(entropy_coef=self.entropy_coef)
+        if self.reweight != "adv":
+            raise ValueError("Only reweight='adv' is implemented in FlowRL")
+        if self.clip_grad_norm is not None:
+            _finite(clip_grad_norm=self.clip_grad_norm)
+            if self.clip_grad_norm <= 0:
+                raise ValueError("clip_grad_norm must be positive or None")
+
+
+@dataclass(frozen=True, kw_only=True)
+class DACERConfig(_OffPolicyConfig):
+    """Gaussian twin critics and periodic Gaussian-mixture entropy regulation."""
+
+    alpha_lr: float
+    entropy_num_samples: int
+    update_actor_every: int
+    update_alpha_every: int
+    reward_scale: float
+    noise_scaler: float
+    critic_ensemble_size: int = 2
+    initial_alpha: float = 3.0
+    target_entropy: float | None = None
+    entropy_components: int = 3
+    entropy_seed: int = 42
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _count("critic_ensemble_size", self.critic_ensemble_size)
+        if self.critic_ensemble_size != 2:
+            raise ValueError("DACER requires two Gaussian critics")
+        _count("entropy_components", self.entropy_components)
+        _count("entropy_num_samples", self.entropy_num_samples, max(2, self.entropy_components))
+        _count("entropy_seed", self.entropy_seed, 0)
+        if self.entropy_seed >= 2**32:
+            raise ValueError("entropy_seed must fit an unsigned 32-bit integer")
+        _count("update_actor_every", self.update_actor_every)
+        _count("update_alpha_every", self.update_alpha_every)
+        _finite(alpha_lr=self.alpha_lr, initial_alpha=self.initial_alpha,
+                reward_scale=self.reward_scale, noise_scaler=self.noise_scaler)
+        if min(self.alpha_lr, self.initial_alpha, self.reward_scale) <= 0 or self.noise_scaler < 0:
+            raise ValueError("Require positive alpha_lr, initial_alpha, reward_scale and nonnegative noise_scaler")
+        if self.target_entropy is not None:
+            _finite(target_entropy=self.target_entropy)
+        if self.diffusion.x_min >= self.diffusion.x_max:
+            raise ValueError("DACER clips sampled actions and requires x_min < x_max")

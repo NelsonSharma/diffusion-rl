@@ -177,6 +177,32 @@ class ScalarCritic(nn.Module):
         return x
 
 
+class GaussianCritic(nn.Module):
+    """FlowRL Gaussian return critic with a two-coordinate raw head."""
+
+    backbone: nn.Module
+    head: nn.Module | None = None
+
+    @nn.compact
+    def __call__(self, obs, action, training: bool = False):
+        x = self.backbone(jnp.concatenate([obs, action], axis=-1), training=training)
+        _check_output("critic backbone", x, obs.shape[:-1])
+        if self.head is None:
+            x = nn.Dense(2, kernel_init=orthogonal_init(), bias_init=zeros_init())(x)
+        else:
+            x = self.head(x, training=training)
+        _check_output("Gaussian critic head", x, obs.shape[:-1], 2)
+        return x[..., :1], jax.nn.softplus(x[..., 1:])
+
+
+class TunableCoefficient(nn.Module):
+    init_value: float
+
+    @nn.compact
+    def __call__(self) -> jnp.ndarray:
+        return self.param("value", lambda key: jnp.full((), self.init_value, dtype=jnp.float32))
+
+
 class PositiveTunableCoefficient(nn.Module):
     init_value: float
 

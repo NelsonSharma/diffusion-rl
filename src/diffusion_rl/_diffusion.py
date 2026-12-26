@@ -13,7 +13,7 @@ from flax.struct import dataclass, field
 from flax.training.train_state import TrainState
 
 from ._model import Model
-from .config import DPMDDiffusionConfig, DPPODiffusionConfig
+from .config import OffPolicyDiffusionConfig, DPPODiffusionConfig
 from .types import PRNGKey
 
 
@@ -62,7 +62,7 @@ class ContinuousDDPM(Model):
         rng: PRNGKey,
         inputs: Sequence[jnp.ndarray],
         x_dim: int,
-        config: DPMDDiffusionConfig | DPPODiffusionConfig,
+        config: OffPolicyDiffusionConfig | DPPODiffusionConfig,
         optimizer: Optional[optax.GradientTransformation]=None,
         clip_grad_norm: float=None,
         sampling_std_floor: float | None = None,
@@ -131,12 +131,14 @@ class ContinuousDDPM(Model):
             std = jnp.maximum(std, self.sampling_std_floor)
         return mean, std
 
-    @jax.jit
+    @partial(jax.jit, static_argnames=("training",))
     def sample(
         self,
         rng: PRNGKey,
         xT: jnp.ndarray,
         condition: jnp.ndarray,
+        *,
+        training: bool = False,
     ) -> Tuple[PRNGKey, jnp.ndarray, Tuple[jnp.ndarray, jnp.ndarray]]:
         steps = self.steps
         ts, bars, alphas, betas = self.coefficients()
@@ -144,10 +146,10 @@ class ContinuousDDPM(Model):
 
         def fn(input_tuple, i):
             rng_, xt = input_tuple
-            # Keep the unused dropout split to preserve the upstream noise stream.
-            rng_, _, key_ = jax.random.split(rng_, 3)
+            rng_, dropout_key, key_ = jax.random.split(rng_, 3)
             input_t = t_proto * ts[i]
-            eps_theta = self(xt, input_t, condition=condition, training=False)
+            eps_theta = self(xt, input_t, condition=condition, training=training,
+                             rngs={"dropout": dropout_key} if training else None)
 
             mean, std = self.reverse_stats(xt, eps_theta, i, bars, alphas, betas)
             xt_1 = mean + std * jax.random.normal(key_, mean.shape)
