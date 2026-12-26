@@ -1,6 +1,6 @@
 # Development roadmap, gates and status
 
-**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phase 3 accepted by the owner.** Phase 4 has not started.
+**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phase 3 accepted by the owner.** **Phase 4 implemented on a development branch, awaiting owner review.** Phase 5 has not started.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
 
@@ -57,10 +57,20 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - Limitations remain. Model checks cannot prove custom outputs have the intended meaning or useful gradients. Unhandled mutable collections are rejected. DPPO requires the caller to preserve the behavior actor and final observations. Default scores remain approximate and matched actions can exceed bounds. No checkpoint API, accelerator validation, long training runs or benchmarks. See [D19–D22](DECISIONS.md#phase-3-decisions).
 
 ## Phase 4 — Reuse remaining selected agents
-- [ ] Integrate DACER, QVPO, QSM, SDAC, iDEM with the same common infrastructure.
-- [ ] Preserve special critic head, ensembles, target/reference policies, entropy coefficients and running stats, optimizers and actor update schedules.
-- [ ] Check each against pinned code/original paper, record known corrections separately with regression tests.
-Gate: all integrated agents import without simulator deps, sample/update on compatible synthetic data, have documented contracts and finite metrics. Exclude unverified methods from supported list rather than faking results.
+- [x] Integrate DACER, QVPO, QSM, SDAC and the FlowRL iDEM adaptation with the shared DDPM, model registry, off-policy interface and batch checks.
+- [x] Preserve the Gaussian return head, scalar ensembles, targets, temperature and entropy state, running statistics, optimizers and update schedules.
+- [x] Check each against the pinned implementation and author sources. Record [paper coverage and differences](UPSTREAM.md#phase-4-cross-checks) and [regressions](tests/test_online.py).
+
+**Synthetic CPU gate met.** All five additions import without simulators, sample complete vectors and update with finite metrics on the tested inputs. [Method-specific caveats](ALGORITHMS.md#phase-4-update-contracts) remain, particularly DACER's target selection. Source parity does not establish paper-level equivalence.
+
+### Phase 4 verification record
+
+- Started from accepted main `aa57a12`. All 74 baseline tests passed with warnings treated as errors. Verified the [FlowRL sources and licenses](UPSTREAM.md#phase-4-source-manifest) and the five author implementations. Checked QSM, SDAC and iDEM against full conference papers. The full DACER and QVPO papers were unavailable. Compared their abstracts and authors' implementations, plus QVPO slides.
+- Linux x86-64 CPU, CPython 3.11.18, JAX 0.5.3 and [CPU constraints](constraints-cpu.txt). **102 passed** in the editable install with `python -m pytest -q -W error`. The fresh base wheel passed `uv pip check` and the README QSM example without scikit-learn. After installing the test extra, `uv pip check` passed and **102 passed** from the extracted source archive against the installed wheel with `python -I -m pytest -q -W error`. Both archives' modules and license files matched the repository, as did the source archive's test files.
+- Replayed seed 0, four transitions, observation width 4, action width 2 and two denoising steps against the pin. Across two updates per agent, initial arrays, evaluation samples, numerical learner state and shared metric values matched exactly on the test CPU. The external pinned code emits the known ignored-vmap-keyword warning. Source comparison is separate from the standalone test suite.
+- An early iDEM trace exposed a stale type annotation. Replaced the remaining legacy tuple annotations. The initial QVPO diagnostic shape check failed because FlowRL returns two length-one arrays. Expose scalar values while retaining the original running state. QVPO now uses the shared vector-preserving candidate selector even for a single ranked draw.
+- An analytic linear critic test found that JIT differentiation of the iDEM minimum reduction on tied predictions gave mean absolute gradient scale 1.031251 while eager evaluation gave the expected 1.500001. Pairwise minimum preserved the same mathematical target, passed the analytic check and matched the pinned two-update replay. Additional tests cover score scaling, reverse bounds, sign, advantages, Gaussian heads and entropy, EMA, invalid inputs and independent DACER update periods.
+- [D23–D26](DECISIONS.md#phase-4-implementation-choices-awaiting-review) record pending review choices. DACER's distributional sample selection remains batch dependent, and QSM/iDEM reuse the exploration key. These are disclosed upstream behaviors. No empirical performance, long-run stability, GPU, checkpoint, discrete-action or benchmark claims.
 
 ## Phase 5 — Complete configuration, state and packaging
 - [ ] Consolidate typed config, validation, meaningful schedule and optimizer options, action normalization and bounds. Validate unsupported sampler/prediction/action/model combinations, JIT-static requirements.

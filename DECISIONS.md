@@ -35,11 +35,18 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - D21. Make FlowRL schedule coefficients, grid exponent and valid time intervals configurable. Both agents use the same DDPM primitives. DPMD defaults to cosine with optional linear scheduling. Preserve uniform forward training times and constant DPPO ratio clipping. Keep inert clip base/rate fields absent.
 - D22. Retain D17–D18 external batch ownership. Expose class-level capabilities and the existing host validations via `validate_batch`. DPMD can reuse off-policy transitions. DPPO requires one ordered rollout per update from the current actor. No environment collector or storage dependency.
 
+## Phase 4 implementation choices awaiting review
+
+- D23. Share `OffPolicyDiffusionConfig`, off-policy batch checks, model construction and candidate ranking. The five new agents retain external `Batch` ownership and the established constructor and host update interface. Only the verified continuous DDPM epsilon path is included. Keep Adam, individual target rules and internal counters.
+- D24. Follow the [pinned update contracts](ALGORITHMS.md#phase-4-update-contracts) where reference implementations differ. Keep QVPO’s single working advantage transform, augmentation distribution, diagnostic moments and distinct sample counts. Preserve full [B,A] actions through the existing ranking helper. Keep running values in their upstream shape and present scalar diagnostics. QSM and iDEM currently retain FlowRL's public exploration key reuse for source comparison.
+- D25. Use the QSM critic step for iDEM and SDAC. QSM and iDEM use updated target critics for the actor. SDAC uses the original online ensemble. For iDEM differentiate the pairwise minimum of two scalar predictions. This expresses the same function as the pin and preserves the gradient when both branches are identical on the tested JAX CPU version.
+- D26. Require two Gaussian critics for DACER, preserve its distributional loss and running scale, and make scikit-learn an optional runtime extra. Use the pinned sampling, clipping and alpha schedule. Keep the initial extraction's [batch-dependent target draw](ALGORITHMS.md#dacer) explicitly marked for review. The authors' per-transition choice would change the critic update. No such change is approved here.
+
 ## Open (resolve before relevant work; do not block unrelated phases)
 - Confirm final package name and release licensing with the owner before a release. Retain the upstream notices.
 - Broader Python and accelerator support and a release dependency lock.
 - Final public API naming, JAX state facade and data representations; evolve from tested upstream, document stable contracts.
-- Broader numerical coverage and later algorithms, especially DACER distributional loss. The default DPPO mismatch is retained explicitly for source compatibility.
+- Owner review of DACER target selection and QSM/iDEM exploration keys. Broader numerical coverage of the five integrations. The default DPPO mismatch is retained explicitly for source compatibility.
 - Additional sampler and prediction combinations require independent validation. Phase 2 covers only DDPM epsilon prediction.
 - Whether to extend the parameter-only model contract to mutable collections in future work.
 - Whether DPPO can support a simple discrete decoder without altered learning law and validated data/entropy semantics. Others remain continuous-only unless independently justified. No mandatory discrete support milestone.

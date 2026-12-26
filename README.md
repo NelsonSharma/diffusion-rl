@@ -2,13 +2,15 @@
 
 A standalone Python/JAX library for online reinforcement learning with **continuous diffusion policies**. The library provides algorithms and reusable mathematical, neural-network and state/data components. Applications own environments, collection loops, experiment budgets, evaluation and benchmarking.
 
-**Phase 3 accepted by the owner.** Continuous DPMD and DPPO support independent registered backbones and compatible Linen modules. DDPM epsilon prediction, the original MLP defaults and both DPPO transition modes remain available. See the [CPU checks and limitations](ROADMAP.md#phase-3-verification-record).
+**Phase 4 awaiting review.** The accepted DPMD and DPPO implementation is joined by experimental DACER, QVPO, QSM, SDAC and FlowRL's online iDEM adaptation. All use continuous DDPM epsilon predictors and independently configurable model roles. See the [CPU verification record](ROADMAP.md#phase-4-verification-record) and [method differences](UPSTREAM.md#phase-4-cross-checks).
+
+**Known limits.** The pinned [DACER sample selection](ALGORITHMS.md#dacer) depends on batch order. QSM and iDEM retain FlowRL's exploration key reuse. QVPO retains the pin's [0,1) uniform augmentation. These distinctions matter when comparing with the papers.
 
 **DPPO migration.** Collect fresh rollouts and stack the metadata returned by `sample_actions`. Chain-only batches from Phase 1 lack the required per-step behavior scores. Supply the final pre-reset observation at time limits. The default `transition_mode="flowrl"` preserves the upstream sampling and approximate scoring rules. Set `transition_mode="matched_gaussian"` in `DPPODiffusionConfig` for stochastic transitions with matching joint Gaussian log densities, including the last step. See [transition laws and limitations](ALGORITHMS.md#continuous-diffusion-and-dppo).
 
 ## CPU installation and checks
 
-Use a fresh Python 3.11 environment from the repository root. The constraints capture the tested Linux x86-64 CPU dependency versions. Omit `[test]` for a runtime-only install.
+Use a fresh Python 3.11 environment from the repository root. The constraints capture the tested Linux x86-64 CPU dependency versions. Use `.[dacer]` for DACER at runtime or `.` for the other agents. The test extra includes DACER’s scikit-learn dependency.
 
 ```sh
 python3.11 -m venv .venv
@@ -17,9 +19,29 @@ python3.11 -m venv .venv
 .venv/bin/python -m pytest -q -W error
 ```
 
-[Test settings](tests/conftest.py) and [smoke examples](tests/test_smoke.py) show both constructors and the required input arrays. The small configurations are test fixtures. See [DESIGN.md](DESIGN.md#current-interface) for sampling, state and rollout requirements.
+[Test settings](tests/conftest.py) and [smoke examples](tests/test_smoke.py) show DPMD and DPPO. [Off-policy examples](tests/test_online.py) show the five additional constructors, synthetic inputs and checks. The small configurations are test fixtures. See [DESIGN.md](DESIGN.md#current-interface) for sampling, state and rollout requirements.
 
 For optional GPU use, follow [JAX installation guidance](https://docs.jax.dev/en/latest/installation.html) in a separate compatible environment, keeping JAX at 0.5.3. FlowRL uses `jax[cuda12]==0.5.3`. Accelerator installation and execution have not been tested here.
+
+## Off-policy example
+
+```python
+import jax.numpy as jnp
+from diffusion_rl import OffPolicyDiffusionConfig, QSMAgent, QSMConfig
+
+actor = OffPolicyDiffusionConfig(
+    hidden_dims=(32, 32), activation="mish", time_dim=8, steps=4,
+    clip_sampler=True, x_min=-1., x_max=1., lr=.001,
+)
+cfg = QSMConfig(
+    critic_hidden_dims=(32, 32), critic_activation="elu", critic_lr=.001,
+    diffusion=actor, discount=.99, ema=.01, temp=1., num_samples=4,
+)
+agent = QSMAgent(obs_dim=4, act_dim=2, cfg=cfg, seed=0)
+actions, metadata = agent.sample_actions(jnp.zeros((3, 4), dtype=jnp.float32))
+```
+
+Training uses a caller-supplied `Batch`. The [off-policy interface](DESIGN.md#additional-off-policy-agents) documents exploration, bounds, required options and update state.
 
 ## Choosing networks
 
