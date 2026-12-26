@@ -1,6 +1,6 @@
 # Development roadmap, gates and status
 
-**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phase 3 implemented, awaiting owner review.** Phase 4 has not started.
+**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phase 3 accepted by the owner.** Phase 4 has not started.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
 
@@ -44,7 +44,7 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - [x] Expose condition widths and [continuous schedule settings](ALGORITHMS.md#schedule-settings). Keep DPPO clipping constant. Test independent choices, shape, dtype, parameter and input gradients, dropout RNGs and invalid combinations.
 - [x] Expose capability and batch checks. Document external transition replay, rollout ordering, behavior data and timeout handling. No collector.
 
-**Gate checked on synthetic CPU cases.** Compatible model changes require no edits to algorithm losses or update schedules. The original constructor defaults still match the accepted baseline. Owner acceptance is pending.
+**Gate checked on synthetic CPU cases.** Compatible model changes require no edits to algorithm losses or update schedules. The original constructor defaults still match the accepted baseline.
 
 ### Phase 3 verification record
 
@@ -54,7 +54,7 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - Repeated the [pinned comparison](UPSTREAM.md#phase-2-comparisons). Default initialization and sampling matched exactly. DPMD matched through three updates. Maximum absolute DPPO differences were 5.96e-8 for metrics and 2.98e-8 for state. Only the external FlowRL harness emitted the known ignored-keyword warning. Registered backbone and time embedding results matched the source on the [controlled inputs](UPSTREAM.md#phase-3-model-audit).
 - An initial custom-grid matched Gaussian score check differed by 3.52e-5 with an absolute tolerance of 2e-5. The independent reference now evaluates the transition in float64 and compares with absolute and relative tolerances of 2e-5. No sampling or scoring equation changed.
 - [Network tests](tests/test_networks.py) cover all four families with JIT, vmap and gradients. [Interface tests](tests/test_interfaces.py) exercise mixed-model updates, custom heads, explicit dropout streams, invalid outputs, unsupported state and batch checks. [Schedule tests](tests/test_schedules.py) check DPMD reference and online coefficients, DPPO matched scores, invalid grids and inactive clipping fields.
-- Limitations remain. Model checks cannot prove custom outputs have the intended meaning or useful gradients. Unhandled mutable collections are rejected. DPPO requires the caller to preserve the behavior actor and final observations. Default scores remain approximate and matched actions can exceed bounds. No checkpoint API, accelerator validation, long training runs or benchmarks. See [D19–D22](DECISIONS.md#phase-3-implementation-choices-awaiting-review).
+- Limitations remain. Model checks cannot prove custom outputs have the intended meaning or useful gradients. Unhandled mutable collections are rejected. DPPO requires the caller to preserve the behavior actor and final observations. Default scores remain approximate and matched actions can exceed bounds. No checkpoint API, accelerator validation, long training runs or benchmarks. See [D19–D22](DECISIONS.md#phase-3-decisions).
 
 ## Phase 4 — Reuse remaining selected agents
 - [ ] Integrate DACER, QVPO, QSM, SDAC, iDEM with the same common infrastructure.

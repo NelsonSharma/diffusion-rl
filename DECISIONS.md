@@ -28,7 +28,7 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - D17. Supersede the DPPO timeout and behavior rules of D13–D14 with owner approval. Require collection-time per-step scores and preserve them across epochs. Require matching actor step, mode and sampled endpoint. Bootstrap timeouts from the supplied final observation. Cut the trace on either boundary and give true termination priority. This changes the required rollout metadata for both modes.
 - D18. Keep the Phase 1 host interface and external data ownership. Validate supported config fields and batch contracts before numerical updates. The caller retains responsibility for using one learner and supplying actual final observations. The step and mode markers cannot identify arbitrary external parameter substitutions.
 
-## Phase 3 implementation choices awaiting review
+## Phase 3 decisions
 
 - D19. Retain the Phase 2 constructors, MLP defaults and explicit model RNGs. Add keyword-only role options. An explicit predictor or critic backbone replaces the corresponding pair of MLP settings. Supplying both is an error. Independent condition and time encoders, fusion and scalar heads preserve the epsilon, twin-Q and V contracts. Custom modules may use zero-argument factories. See [model configuration](DESIGN.md#model-configuration).
 - D20. Guard the existing parameter-only TrainState boundary against silent loss of custom variables. Reject unsupported collections and require trainable parameters in each complete model. DPMD training and critic updates may use dropout. DPPO actor sampling and scoring both run in inference mode. Supporting mutable collections would require explicit rules for training, inference, reference and target state.

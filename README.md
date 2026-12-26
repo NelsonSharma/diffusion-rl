@@ -2,7 +2,7 @@
 
 A standalone Python/JAX library for online reinforcement learning with **continuous diffusion policies**. The library provides algorithms and reusable mathematical, neural-network and state/data components. Applications own environments, collection loops, experiment budgets, evaluation and benchmarking.
 
-**Phase 3 ready for review.** Phase 2 is the accepted baseline. Continuous DPMD and DPPO support independent registered backbones and compatible Linen modules. DDPM epsilon prediction, the original MLP defaults and both DPPO transition modes remain available. See the [CPU checks and limitations](ROADMAP.md#phase-3-verification-record).
+**Phase 3 accepted by the owner.** Continuous DPMD and DPPO support independent registered backbones and compatible Linen modules. DDPM epsilon prediction, the original MLP defaults and both DPPO transition modes remain available. See the [CPU checks and limitations](ROADMAP.md#phase-3-verification-record).
 
 **DPPO migration.** Collect fresh rollouts and stack the metadata returned by `sample_actions`. Chain-only batches from Phase 1 lack the required per-step behavior scores. Supply the final pre-reset observation at time limits. The default `transition_mode="flowrl"` preserves the upstream sampling and approximate scoring rules. Set `transition_mode="matched_gaussian"` in `DPPODiffusionConfig` for stochastic transitions with matching joint Gaussian log densities, including the last step. See [transition laws and limitations](ALGORITHMS.md#continuous-diffusion-and-dppo).
 
