@@ -129,8 +129,8 @@ def jit_update_qvpo(
     return rng, new_actor, new_actor_target, new_critic, new_critic_target, running_q_mean, running_q_std, {
         **critic_metrics,
         **actor_metrics,
-        "misc/running_q_mean": running_q_mean,
-        "misc/running_q_std": running_q_std,
+        "misc/running_q_mean": running_q_mean[0],
+        "misc/running_q_std": running_q_std[0],
     }
 
 
@@ -162,7 +162,6 @@ class QVPOAgent(OnlineAgent):
         )
         self._n_training_steps += 1
         return metrics
-
 
     def sample_actions(self, obs: jax.Array, deterministic: bool = True) -> tuple[jax.Array, Metric]:
         """Advance RNG for float32 [B,O] input. Rank evaluation draws or sample one [B,A]."""

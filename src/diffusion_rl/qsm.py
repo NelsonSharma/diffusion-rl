@@ -113,7 +113,6 @@ class QSMAgent(OnlineAgent):
         self._n_training_steps += 1
         return {**critic_metrics, **actor_metrics}
 
-
     def sample_actions(self, obs: jax.Array, deterministic: bool = True) -> tuple[jax.Array, Metric]:
         """Rank stochastic draws or explore once. Float32 [B,O] to [B,A], advancing RNG."""
         self._check_obs(obs)

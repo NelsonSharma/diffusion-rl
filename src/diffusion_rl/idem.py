@@ -26,11 +26,14 @@ def jit_update_idem_actor(
     obs_repeat = batch.obs[jnp.newaxis, ...].repeat(num_reverse_samples, axis=0)
 
     rng, at, t, alpha1, alpha2, _, a0_hat = reverse_samples(rng, actor, a0, num_reverse_samples)
-    q_value_and_grad_fn = jax.vmap(
-        jax.vmap(
-            jax.value_and_grad(lambda a, s: critic_target(s, a).min(axis=0).mean()),
-        )
-    )
+
+    def minimum_q(action, obs):
+        # Pairwise minimum keeps the tie derivative local to the two operands.
+        # A fused reduce_min gradient can miss equal values after recomputation.
+        q1, q2 = critic_target(obs, action)
+        return jnp.minimum(q1, q2).mean()
+
+    q_value_and_grad_fn = jax.vmap(jax.vmap(jax.value_and_grad(minimum_q)))
     q_value, q_grad = q_value_and_grad_fn(a0_hat, obs_repeat)
     scale = jnp.abs(q_grad).mean() + 1e-6
     q_grad = q_grad / temp / scale

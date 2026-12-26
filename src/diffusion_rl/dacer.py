@@ -18,7 +18,9 @@ from .types import Batch, Capabilities, Metric, Param, PRNGKey
 def _select_target(means: jax.Array, samples: jax.Array) -> tuple[jax.Array, jax.Array]:
     """Reproduce the pin's batch-dependent sample selection. See ALGORITHMS.md."""
     minimum = means.min(axis=0)
-    return minimum, jnp.where(minimum[0] < minimum[1], samples[0], samples[1])
+    # JAX clamps index 1 to row zero for B=1 in the pin (so the second draw wins).
+    row = min(1, minimum.shape[0] - 1)
+    return minimum, jnp.where(minimum[0] < minimum[row], samples[0], samples[1])
 
 
 def _estimate_entropy(actions, *, components: int, seed: int):
@@ -242,7 +244,6 @@ class DACERAgent(OnlineAgent):
         )
         self.running_mean_q_std = jnp.array(1.0, dtype=jnp.float32)
         self.target_entropy = -0.9 * act_dim if cfg.target_entropy is None else cfg.target_entropy
-        self._n_training_steps = 0
 
     def train_step(self, batch: Batch, step: int) -> Metric:
         """Update critics every call. Actor and alpha periods start at internal index zero."""
