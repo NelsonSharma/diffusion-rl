@@ -15,12 +15,13 @@ from .config import (
     AdamConfig, DACERConfig, DPMDConfig, DPMDDiffusionConfig, DPPOConfig, DPPODiffusionConfig,
     IDEMConfig, OffPolicyDiffusionConfig, QSMConfig, QVPOConfig, SDACConfig,
 )
-from .networks import Network
+from .networks import Network, Transformer, UNet1D
 
 _SCHEMA = 1
 _FLOWRL = "bae22f4cad3f9ce0a220aceb877b0e979de89808"
 _TYPES = {cls.__name__: cls for cls in (
-    ActionBounds, AdamConfig, Network, DPMDDiffusionConfig, DPPODiffusionConfig, OffPolicyDiffusionConfig,
+    ActionBounds, AdamConfig, Network, Transformer, UNet1D,
+    DPMDDiffusionConfig, DPPODiffusionConfig, OffPolicyDiffusionConfig,
     DACERConfig, DPMDConfig, DPPOConfig, IDEMConfig, QSMConfig, QVPOConfig, SDACConfig,
 )}
 

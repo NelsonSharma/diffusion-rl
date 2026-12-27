@@ -9,7 +9,7 @@ import optax
 
 from .actions import ActionBounds
 from ._validation import _count, _finite
-from .networks import ModuleSpec, Network, NetworkSpec, _select
+from .networks import ModuleSpec, Network, NetworkSpec, PredictorSpec, Transformer, UNet1D, _select
 
 
 def _validate_decay(end_lr: float | None, steps: int | None, begin: int) -> None:
@@ -77,7 +77,7 @@ class _DiffusionConfig:
     clip_sampler: bool
     x_min: float
     x_max: float
-    predictor: NetworkSpec | None = field(default=None, kw_only=True)
+    predictor: PredictorSpec | None = field(default=None, kw_only=True)
     conditioner: NetworkSpec | None = field(default=None, kw_only=True)
     time_embedding: str | ModuleSpec = field(default="learnable_fourier", kw_only=True)
     max_positions: int | None = field(default=None, kw_only=True)
@@ -215,7 +215,7 @@ class DPPODiffusionConfig(_DiffusionConfig):
     def __post_init__(self) -> None:
         super().__post_init__()
         for spec in (self.predictor, self.conditioner, self.time_projection):
-            if isinstance(spec, Network) and spec.dropout:
+            if isinstance(spec, (Network, UNet1D, Transformer)) and spec.dropout:
                 raise ValueError("DPPO sampling and scoring require a deterministic actor without dropout")
         if self.transition_mode not in ("flowrl", "matched_gaussian"):
             raise ValueError("transition_mode must be flowrl or matched_gaussian")

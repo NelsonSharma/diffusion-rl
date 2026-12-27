@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal
 import flax.linen as nn
 from flax.linen.initializers import Initializer
 
+from ._denoisers import Transformer, UNet1D
 from ._networks import (
     DDPMBackbone, GaussianCritic, LearnableFourierEmbedding, MLP, PositionalEmbedding,
     ScalarCritic, get_activation, orthogonal_init,
@@ -17,7 +18,7 @@ from ._validation import _count, _finite
 if TYPE_CHECKING:
     from .config import DPMDConfig, OffPolicyDiffusionConfig, DPPOConfig, DPPODiffusionConfig, _OffPolicyConfig
 
-__all__ = ["Network", "ModuleSpec", "NetworkSpec"]
+__all__ = ["Network", "ModuleSpec", "NetworkSpec", "PredictorSpec", "Transformer", "UNet1D"]
 
 _BACKBONES = {"mlp": MLP, "residual": ResidualMLP, "simba": Simba, "bronet": BroNet}
 
@@ -90,10 +91,11 @@ class Network:
 
 ModuleSpec = nn.Module | Callable[[], nn.Module]
 NetworkSpec = Network | ModuleSpec
+PredictorSpec = NetworkSpec | UNet1D | Transformer
 
 
-def _select(spec: NetworkSpec | None, widths: tuple[int, ...] | None,
-            activation: str | None, role: str) -> NetworkSpec:
+def _select(spec: PredictorSpec | None, widths: tuple[int, ...] | None,
+            activation: str | None, role: str) -> PredictorSpec:
     """Preserve the original constructor, with one unambiguous source per role."""
     if spec is None:
         if widths is None or activation is None:
@@ -104,7 +106,13 @@ def _select(spec: NetworkSpec | None, widths: tuple[int, ...] | None,
     return spec
 
 
-def _module(spec: NetworkSpec, role: str, output_dim: int = 0) -> nn.Module:
+def _module(spec: PredictorSpec, role: str, output_dim: int = 0) -> nn.Module:
+    if isinstance(spec, (UNet1D, Transformer)):
+        if role != "predictor":
+            raise TypeError(f"{role} cannot use a predictor-only architecture")
+        if output_dim % spec.patch_size:
+            raise ValueError("act_dim must be divisible by patch_size")
+        return spec.build()
     if isinstance(spec, Network):
         if role in ("fusion", "time embedding"):
             raise TypeError(f"{role} needs a custom Linen module or factory")
@@ -124,7 +132,7 @@ def _actor(cfg: "OffPolicyDiffusionConfig | DPPODiffusionConfig", act_dim: int) 
     predictor = _select(cfg.predictor, cfg.hidden_dims, cfg.activation, "predictor")
     conditioner = cfg.conditioner
     if conditioner is None:
-        activation = predictor.activation if isinstance(predictor, Network) else "mish"
+        activation = predictor.activation if isinstance(predictor, (Network, UNet1D, Transformer)) else "mish"
         conditioner = Network("mlp", (128, 128), activation)
     if cfg.time_embedding == "learnable_fourier":
         embedding = LearnableFourierEmbedding(cfg.time_dim)
@@ -134,6 +142,7 @@ def _actor(cfg: "OffPolicyDiffusionConfig | DPPODiffusionConfig", act_dim: int) 
         embedding = _module(cfg.time_embedding, "time embedding")
     return DDPMBackbone(
         noise_predictor=_module(predictor, "predictor", act_dim),
+        separate_action=isinstance(predictor, (UNet1D, Transformer)),
         cond_embedding=_module(conditioner, "conditioner"),
         time_embedding=embedding,
         time_dim=cfg.time_dim,

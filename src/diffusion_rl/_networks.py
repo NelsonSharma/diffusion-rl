@@ -100,6 +100,7 @@ class DDPMBackbone(nn.Module):
     time_dim: int
     time_projection: nn.Module | None = None
     fusion: nn.Module | None = None
+    separate_action: bool = False
 
     @nn.compact
     def __call__(
@@ -121,11 +122,15 @@ class DDPMBackbone(nn.Module):
         condition = self.cond_embedding(condition, training=training)
         _check_output("conditioner", condition, leading)
         if self.fusion is None:
-            inputs = jnp.concatenate([x, time, condition], axis=-1)
+            parts = (time, condition) if self.separate_action else (x, time, condition)
+            inputs = jnp.concatenate(parts, axis=-1)
         else:
             inputs = self.fusion(x, time, condition, training=training)
             _check_output("fusion", inputs, leading)
-        eps = self.noise_predictor(inputs, training=training)
+        if self.separate_action:
+            eps = self.noise_predictor(x, inputs, training=training)
+        else:
+            eps = self.noise_predictor(inputs, training=training)
         _check_output("epsilon predictor", eps, leading, x.shape[-1])
         return eps
 
