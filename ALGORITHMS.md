@@ -15,6 +15,8 @@ Only the matched mode computes the actual conditional Gaussian log density at ev
 
 DPPO uses `exp(new_score - behavior_score)` for each transition. An unchanged actor gives a ratio of one up to roundoff. The scalar state-value baseline, optional advantage normalization, per-step discount `gamma_denoising ** (K-1-k)` for generation index k, constant PPO ratio clipping, optional clipped value regression and optimizer gradient clipping remain as in FlowRL. Saved scores replace Phase 1 rescoring at update time. [Rollout metadata and timeout handling](DESIGN.md#dppo-rollout-metadata) are required in both modes.
 
+Optional [action conversion](DESIGN.md#action-coordinates) operates outside the policy. A clipped or rescaled execution action must never replace the raw DPPO endpoint in a rollout. Off-policy replay uses critic coordinates. DACER retains its algorithm-specific final clamp after DDPM sampling.
+
 ## Schedule settings
 
 Use the same diffusion config for forward noising, sampling, reference policies and DPPO rescoring. The reverse grid is `t_min + (t_max - t_min) * (i/K)^t_schedule_n` for i from 0 to K. The exponent must be positive and defaults to 1. DPMD still draws forward training times uniformly between the endpoints. Changing the exponent only changes the reverse grid.
@@ -23,6 +25,8 @@ Use the same diffusion config for forward noising, sampling, reference policies 
 - For `noise_schedule="cosine"`, nonnegative `cosine_s` defaults to 0.008. The signal is `cos(π(t+s)/(2(1+s))) / cos(πs/(2(1+s)))`.
 - Set only the chosen schedule's coefficients. Require `0 < t_min < t_max`, with `t_max` at most 0.9946 for cosine (FlowRL's clipping threshold) or 1 for linear. Squared signal coefficients must remain strictly decreasing and inside (0,1) in float32. The constructor rejects degenerate grids.
 - The optional settings change coefficients within the same DDPM equations. The DPPO clipping radius remains `clip_epsilon` at every transition. The pin's commented-out schedule fields `clip_epsilon_base` and `clip_epsilon_rate` are unsupported.
+
+[Adam schedules](DESIGN.md#optimizer-settings) count updates of their own parameter group. They leave the diffusion grid, DPPO clipping radius, target periods and delayed-update decisions unchanged.
 
 ## DPMD update
 

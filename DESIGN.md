@@ -6,7 +6,7 @@ The [public imports](src/diffusion_rl/__init__.py) include seven agents. All sup
 
 - Construct `DPMDAgent(obs_dim, act_dim, cfg, seed)` or `DPPOAgent(obs_dim, act_dim, cfg, seed)` with positive vector dimensions, the corresponding frozen config and an integer seed. Use the matching diffusion config. Call `AgentClass.capabilities.check(...)` to check a requested space or model before construction. Both classes require vector observations, continuous actions, epsilon prediction and DDPM. The critic is `twin_scalar_q` for DPMD or `scalar_v` for DPPO. `capabilities.batch_type` and `required_extras` describe data requirements.
 - Pass float32 observations `[B,O]` to `sample_actions`. It advances the agent RNG and returns a continuous float32 action `[B,A]` plus metadata. DPMD takes `deterministic=False` for a single draw. Its default ranks stochastic candidates. DPPO draws one chain per observation. `clip_sampler` clips the estimated clean action to `[x_min,x_max]` inside each step. DPMD and DPPO have no final clamp or rescaling.
-- `train_step(batch, step)` for DPMD and `train_step(rollout, step)` for DPPO update the agent in place and return scalar metrics. The upstream `step` argument remains for caller compatibility. DPMD uses its internal counter. Call these stateful methods outside JIT. The internal numerical kernels are jitted. Shapes and static settings such as denoising counts can trigger recompilation. Rebuild to change config. No checkpoint or complete restart API yet.
+- `train_step(batch, step)` for DPMD and `train_step(rollout, step)` for DPPO update the agent in place and return scalar metrics. The upstream `step` argument remains for caller compatibility. DPMD uses its internal counter. Call these stateful methods outside JIT. The internal numerical kernels are jitted. Shapes and static settings such as denoising counts can trigger recompilation. Rebuild to change config. See [learner checkpoints](#learner-checkpoints) for restart.
 - Supply DPMD `Batch(obs, action, reward, terminal, next_obs)` in float32. Use action coordinates consistent with the critic. Reward and terminal are `[B,1]`. A true termination has terminal 1. For a time limit use 0 and the actual final observation before reset.
 - Supply DPPO `RolloutBatch` with float32 observations and next observations `[T,B,O]`, sampled actions `[T,B,A]`, rewards and separate binary terminated and truncated flags `[T,B,1]`. At a time limit, supply the final next observation before reset. Both flags cut the GAE trace. Only termination suppresses the value bootstrap. If both flags are set, termination wins.
 - Use one unchanged behavior actor per rollout. Keep every sampling metadata field and stack along the leading time dimension, for example `extras = jax.tree.map(lambda *xs: jnp.stack(xs), *step_infos)`. Submit each rollout once. The implementation freezes the saved scores across every minibatch and epoch. Choose a divisor of T times B for complete coverage. FlowRL's shuffle and floor division discard a remainder each epoch.
@@ -15,9 +15,9 @@ Call `agent.validate_batch(data)` outside JIT to check a batch without changing 
 
 ### Additional off-policy agents
 
-Construct `DACERAgent`, `QVPOAgent`, `QSMAgent`, `SDACAgent` or `IDEMAgent` with the same `(obs_dim, act_dim, cfg, seed)` signature. Use the matching keyword-only config, for example `SDACConfig`, with `diffusion=OffPolicyDiffusionConfig(...)`. The [config definitions](src/diffusion_rl/config.py) and [fixtures](tests/test_online.py) show all fields. Use the DPMD transition contract and call `validate_batch(batch)` or `train_step(batch, step)` on the host. Updates mutate learner state and return scalar metrics. The caller step is ignored.
+Construct `DACERAgent`, `QVPOAgent`, `QSMAgent`, `SDACAgent` or `IDEMAgent` with the same `(obs_dim, act_dim, cfg, seed)` signature. Use the matching keyword-only config, for example `SDACConfig`, with `diffusion=OffPolicyDiffusionConfig(...)`. The [config definitions](src/diffusion_rl/config.py) and [fixtures](tests/online_inputs.py) show all fields. Use the DPMD transition contract and call `validate_batch(batch)` or `train_step(batch, step)` on the host. Updates mutate learner state and return scalar metrics. The caller step is ignored.
 
-Shared settings include positive actor and critic learning rates, optional actor linear decay, discount and EMA in [0,1], independent model roles and the [Phase 3 schedule settings](ALGORITHMS.md#schedule-settings). Adam optimizers have independent slots and dropout streams. All five start their internal count at zero. Static choices, array shapes and delayed-update branches can trigger compilation. No action transformation, environment collector or checkpoint format is added.
+Shared settings include positive actor and critic learning rates, optional per-role linear schedules, discount and EMA in [0,1], independent model roles and the [Phase 3 schedule settings](ALGORITHMS.md#schedule-settings). Adam optimizers have independent slots and dropout streams. All five start their internal count at zero. Static choices, array shapes and delayed-update branches can trigger compilation. The caller owns collection and any action conversion.
 
 `sample_actions(obs, deterministic=True)` consumes RNG and returns float32 [B,A] and an empty dictionary for nonempty float32 [B,O]. Both modes are stochastic. Pass a Boolean for `deterministic`. Only DACER clamps the final draw. Others may exceed clean-estimate bounds. For QSM and iDEM the optional exploration noise can also exceed those bounds.
 
@@ -34,6 +34,37 @@ Ranking maximizes the minimum online scalar Q across critics. QSM, SDAC and iDEM
 QVPO accepts only `reweight="adv"`. A single training candidate would give identically zero advantages. Positive `clip_grad_norm` applies separately to actor and critic, or use `None`. Negative `entropy_coef` disables augmentation. Otherwise `entropy_num_samples` (default 10) controls the extra rows per observation, including when the coefficient is zero.
 
 DACER requires the `dacer` extra, increasing action bounds, positive `reward_scale`, `initial_alpha` (default 3), `alpha_lr` and nonnegative `noise_scaler`. `target_entropy=None` gives −0.9 times action dimension. The full-covariance mixture uses `entropy_components` (default 3), unsigned 32-bit `entropy_seed` (default 42) and at least two `entropy_num_samples`, at least as many as components. Use enough distinct samples for each state. Collapsed or highly clipped draws may cause scikit-learn convergence warnings. The CPU callback adds synchronization. `update_actor_every` and `update_alpha_every` are independent. Metrics for skipped updates are absent.
+
+### Optimizer settings
+
+Every agent config accepts keyword-only `actor_optimizer` and `critic_optimizer`. DPMD also accepts `temp_optimizer` and DACER accepts `alpha_optimizer`. Each takes a frozen `AdamConfig`. Defaults reproduce the pin's Optax Adam with `b1=0.9`, `b2=0.999`, `eps=1e-8` and `eps_root=0`. Both moment coefficients must be in [0,1), epsilon positive and the inside-root offset nonnegative. DPPO's `max_grad_norm` and QVPO's `clip_grad_norm` retain their existing global-norm clipping before Adam.
+
+| Role | Positive starting rate | Schedule counter |
+|---|---|---|
+| Actor | DPPO `actor_lr`, otherwise `diffusion.lr` | Actor updates |
+| Critic or value | `critic_lr` | Critic or value updates |
+| DPMD temperature | `temp_lr` | Temperature updates |
+| DACER log alpha | `alpha_lr` | Alpha updates |
+
+Rates stay constant by default. Set both `end_lr` (nonnegative) and `lr_decay_steps` (positive integer) for a linear schedule. `lr_decay_begin` defaults to zero and must be a nonnegative integer. At this update index the rate still equals the initial rate. It reaches the end rate after the specified duration and stays there. Off-policy actors also accept the existing schedule fields on `diffusion`. Supplying both schedules raises an error. DPPO counts minibatch updates. When DACER skips an actor or alpha update, the corresponding counter stays fixed. The external `step` argument never drives a schedule.
+
+### Action coordinates
+
+The optional `action_bounds=ActionBounds(low, high)` on the agent config declares physical bounds for normalized coordinates. Supply two nonempty tuples of length A with finite float32 limits and a positive finite width per coordinate. This option requires `x_min=-1` and `x_max=1`. The config validates and checkpoints the bounds. Conversion runs only when the caller invokes the host methods.
+
+- `bounds.denormalize(z)` maps [-1,1] to [low,high] using the affine rule in section 7. `bounds.normalize(x)` applies the inverse. Both require finite float32 arrays with shape [...,A]. Out-of-range values raise unless the caller supplies `clip=True`, which clips the input before conversion. Expect float32 roundoff.
+- Keep the policy, Q inputs and replay in consistent coordinates. When using this mapping, normalize the action actually executed for off-policy replay. Sampler clipping affects clean estimates and does not guarantee that the endpoint is bounded. DACER also clips its final action.
+- DPPO stores the original sampled endpoint, chains and scores. Any execution transform belongs outside the learner. The stored scores refer to latent transitions and cannot serve as log densities of clipped physical actions.
+
+### Learner checkpoints
+
+Call `agent.save_checkpoint(path)` between host calls. Use a local file in an existing directory. The writer synchronizes arrays to the host and replaces the destination via a temporary file in the same directory. Allow memory for the serialized state. Resume with the same concrete class using `AgentClass.load_checkpoint(path)`. It returns a fresh learner, rebuilding static Linen and Optax definitions before restoring dynamic state. The saved RNGs determine the next draws. No original seed is required.
+
+Schema 1 stores the FlowRL revision, class, dimensions, complete typed config, model parameters, optimizer slots and steps, schedule counters, agent and dropout RNGs. The six off-policy learners also store their update index and target critics. DPMD and QVPO store their reference or target actor. DPMD saves its temperature model, QVPO both running Q moments and DACER its log-alpha model and running scale. DACER derives target entropy from the restored config and action dimension. DPPO uses the actor step for rollout freshness.
+
+Built-in networks round-trip directly. For custom modules, factories and initializer factories, pass `custom_objects={"encoder-v1": factory}` to **both** methods. At save time each object must be identical to the corresponding config entry. At restore time supply the same implementation and captured settings under the same name. Checkpoints contain identifiers only. The loader checks the schema, pin, class, state structure, array shapes and dtypes. A different implementation with the same shapes can still change results. Load trusted files only and use the same software stack, device type and JAX settings for reproducibility.
+
+Caller-owned data, collection state and external randomness stay outside the file. For DPPO, finish the rollout update before saving or retain its complete original data separately. The [restart tests](tests/test_checkpoint.py) compare an uninterrupted learner with a fresh instance given the same next input. Cross-version migrations, distributed checkpoints and conversion of FlowRL Orbax files are unsupported.
 
 ### Model configuration
 

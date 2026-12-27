@@ -2,7 +2,7 @@
 
 A standalone Python/JAX library for online reinforcement learning with **continuous diffusion policies**. The library provides algorithms and reusable mathematical, neural-network and state/data components. Applications own environments, collection loops, experiment budgets, evaluation and benchmarking.
 
-**Phase 4 awaiting review.** The accepted DPMD and DPPO implementation is joined by experimental DACER, QVPO, QSM, SDAC and FlowRL's online iDEM adaptation. All use continuous DDPM epsilon predictors and independently configurable model roles. See the [CPU verification record](ROADMAP.md#phase-4-verification-record) and [method differences](UPSTREAM.md#phase-4-cross-checks).
+**Phase 5 implemented.** DPMD, DPPO, DACER, QVPO, QSM, SDAC and FlowRL's online iDEM adaptation now support per-role Adam settings, explicit action conversion and resumable learner checkpoints. All use continuous DDPM epsilon predictors and independently configurable model roles. See the [CPU verification record](ROADMAP.md#phase-5-verification-record) and [method differences](UPSTREAM.md#phase-4-cross-checks).
 
 **Known limits.** The pinned [DACER sample selection](ALGORITHMS.md#dacer) depends on batch order. QSM and iDEM retain FlowRL's exploration key reuse. QVPO retains the pin's [0,1) uniform augmentation. These distinctions matter when comparing with the papers.
 
@@ -19,9 +19,9 @@ python3.11 -m venv .venv
 .venv/bin/python -m pytest -q -W error
 ```
 
-[Test settings](tests/conftest.py) and [smoke examples](tests/test_smoke.py) show DPMD and DPPO. [Off-policy examples](tests/test_online.py) show the five additional constructors, synthetic inputs and checks. The small configurations are test fixtures. See [DESIGN.md](DESIGN.md#current-interface) for sampling, state and rollout requirements.
+[Test settings](tests/conftest.py) and [smoke examples](tests/test_smoke.py) show DPMD and DPPO. [Off-policy configurations](tests/online_inputs.py) and [replays](tests/test_online.py) show the five additional constructors, synthetic inputs and checks. The small configurations are test fixtures. See [DESIGN.md](DESIGN.md#current-interface) for sampling, state and rollout requirements.
 
-For optional GPU use, follow [JAX installation guidance](https://docs.jax.dev/en/latest/installation.html) in a separate compatible environment, keeping JAX at 0.5.3. FlowRL uses `jax[cuda12]==0.5.3`. Accelerator installation and execution have not been tested here.
+For optional NVIDIA GPU use, first check the driver and platform requirements in the [JAX installation guide](https://docs.jax.dev/en/latest/installation.html). In a separate compatible environment, install the package with `python -m pip install . 'jax[cuda12]==0.5.3'`. Check `jax.devices()` before training. The constraints above cover CPU only. Accelerator installation, execution and restart equivalence remain untested.
 
 ## Off-policy example
 
@@ -42,6 +42,28 @@ actions, metadata = agent.sample_actions(jnp.zeros((3, 4), dtype=jnp.float32))
 ```
 
 Training uses a caller-supplied `Batch`. The [off-policy interface](DESIGN.md#additional-off-policy-agents) documents exploration, bounds, required options and update state.
+
+## Action conversion and restart
+
+Continuing from the QSM example, use one lower and upper limit per action coordinate and configure the critic's learning-rate schedule independently. Rebuilding with a new config initializes a fresh agent.
+
+```python
+from dataclasses import replace
+from diffusion_rl import ActionBounds, AdamConfig
+
+bounds = ActionBounds(low=(-2., 0.), high=(2., 10.))
+cfg = replace(cfg, action_bounds=bounds,
+              critic_optimizer=AdamConfig(end_lr=.0001, lr_decay_steps=500))
+agent = QSMAgent(4, 2, cfg, seed=0)
+raw, _ = agent.sample_actions(jnp.zeros((3, 4), dtype=jnp.float32))
+executed = bounds.denormalize(raw, clip=True)
+replay_action = bounds.normalize(executed)
+
+agent.save_checkpoint("learner.ckpt")
+restored = QSMAgent.load_checkpoint("learner.ckpt")
+```
+
+Only request clipping when the application calls for it. Conversion is explicit. For DPPO, keep the raw endpoint and original sampling metadata in the rollout even if execution uses a transformed action. Save caller-owned replay, rollout data and RNGs separately. See [optimizer options](DESIGN.md#optimizer-settings), [action coordinates](DESIGN.md#action-coordinates) and [checkpoint requirements](DESIGN.md#learner-checkpoints), including how to supply custom modules.
 
 ## Choosing networks
 

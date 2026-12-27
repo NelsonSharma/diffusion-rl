@@ -8,6 +8,12 @@
 - License: MIT, copyright (c) 2022 typoverflow. Full exact notice in THIRD_PARTY_NOTICES.md. Check source headers and transitive third-party notices before import. Keep attribution and record the original paths plus modifications.
 - Phase 1 fetched the exact commit by SHA over Git HTTPS, checked out detached HEAD, verified a clean checkout and ran `git fsck --full`. The root tree is `6624db395c50dd32a0d121029b8ddf6ae7fc307d` (242 tracked files). The committer time matches the pin. The upstream package identifies itself as 0.2.0.
 
+## Phase 5 state and configuration
+
+Rechecked the clean pin above and [FlowRL's base agent](https://github.com/typoverflow/flow-rl/blob/bae22f4cad3f9ce0a220aceb877b0e979de89808/flowrl/agent/base.py#L112-L146) (blob `74e25dbd309a4f2462e92f4f18d920fe130298c6`). Its Orbax path saves selected model TrainStates and rebuilds their optimizer trees. It omits agent and model RNG streams, non-model counters and running statistics needed here. The local [checkpoint module](src/diffusion_rl/_checkpoint.py) uses Flax serialization with explicit state fields and config reconstruction. It has its own schema and no FlowRL file compatibility.
+
+[Action conversion](src/diffusion_rl/actions.py), per-role Adam options and the restart tests are local additions. The common optimizer builder preserves the original learning rates, constant or linear actor schedule and gradient clipping order by default. No changes to DDPM transitions, objective functions or target rules. The tested CPU requirements and both license notices remain unchanged. See [Phase 5 verification](ROADMAP.md#phase-5-verification-record).
+
 ## Phase 4 source manifest
 
 Rechecked the clean pinned FlowRL checkout. The table lists Git blob IDs under `flowrl/agent/online/` and `flowrl/config/online/algo/` respectively. Each row uses the same filename in both directories. The extracted updates live in `src/diffusion_rl/` and the validated dataclasses in `config.py`.
