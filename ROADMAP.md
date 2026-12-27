@@ -70,7 +70,7 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - Replayed seed 0, four transitions, observation width 4, action width 2 and two denoising steps against the pin. Across two updates per agent, initial arrays, evaluation samples, numerical learner state and shared metric values matched exactly on the test CPU. The external pinned code emits the known ignored-vmap-keyword warning. Source comparison is separate from the standalone test suite.
 - An early iDEM trace exposed a stale type annotation. Replaced the remaining legacy tuple annotations. The initial QVPO diagnostic shape check failed because FlowRL returns two length-one arrays. Expose scalar values while retaining the original running state. QVPO now uses the shared vector-preserving candidate selector even for a single ranked draw.
 - An analytic linear critic test found that JIT differentiation of the iDEM minimum reduction on tied predictions gave mean absolute gradient scale 1.031251 while eager evaluation gave the expected 1.500001. Pairwise minimum preserved the same mathematical target, passed the analytic check and matched the pinned two-update replay. Additional tests cover score scaling, reverse bounds, sign, advantages, Gaussian heads and entropy, EMA, invalid inputs and independent DACER update periods.
-- [D23–D26](DECISIONS.md#phase-4-decisions) record the accepted extraction choices. DACER's distributional sample selection remains batch dependent, and QSM/iDEM reuse the exploration key. These are disclosed upstream behaviors. No empirical performance, long-run stability, GPU, discrete-action or benchmark claims.
+- [D23–D26](DECISIONS.md#phase-4-decisions) record the accepted extraction choices. That extraction retained DACER's batch-dependent draw and QSM/iDEM exploration key reuse. The [stabilization pass](#pre-release-stabilization) supersedes both. No empirical performance, long-run stability, GPU, discrete-action or benchmark claims.
 
 ## Phase 5 — Complete configuration, state and packaging
 - [x] Share [Adam settings and linear schedules](DESIGN.md#optimizer-settings) across trainable roles. Add [action bounds and explicit affine conversion](DESIGN.md#action-coordinates). Check static inputs and reject unsupported model, solver, prediction, action and optimizer combinations.
@@ -120,6 +120,22 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - In a clean base-wheel environment without scikit-learn, pytest or simulators, the [README example](README.md#decoded-dppo) initialized. Separate Python processes saved and restored a trained learner for each decoder. All 75 compared leaves per decoder matched exactly across the next sample, metadata, metrics, model state and RNG.
 - **172 tests passed** on Linux x86-64 CPU, CPython 3.11.18 and JAX 0.5.3 with `python -I -m pytest -q -W error` from the extracted source archive against the installed wheel. Both clean installations passed `uv pip check`. All 37 external test-environment packages matched the [CPU constraints](constraints-cpu.txt). The archived modules, source tests and both license notices matched the repository. No new dependencies.
 - Limitations include application-controlled execution, ordinal meaning and behavior identity, finite-precision tail behavior and the existing DPPO surrogate approximations. No category-level PPO equivalence, performance, GPU, grouped-action or release claim.
+
+## Pre-release stabilization
+
+Local work based on GitHub main `f09e5d0`. [Decisions](DECISIONS.md#pre-release-stabilization) and [comparison details](UPSTREAM.md#stabilization-comparisons) distinguish corrections from the historical parity records. Owner review and release approval remain separate.
+
+- [x] Select DACER samples per transition and verify singleton, permutation and tie cases.
+- [x] Stabilize DPMD weights, reject one-candidate training in DPMD and SDAC, and verify actor sensitivity to the critic with two candidates.
+- [x] Validate the float32 floor for both matched DPPO interfaces. Keep the FlowRL default and decoded execution semantics.
+- [x] Separate behavior noise keys for QSM and iDEM and exercise restored behavior draws.
+- [ ] Resolve remaining DACER update choices and QVPO sampling and weighting differences. Full paper comparisons remain open. The arXiv and library downloads returned HTTP 403. The [source review](UPSTREAM.md#author-implementation-differences) covers both pinned author repositories.
+
+### Stabilization verification
+
+- Before the fixes, eight focused checks failed on training counts, matched floors, target selection and exploration keys. After the corrections the first targeted run passed 59 tests and failed the old DACER loss assertion. Recomputed both expected losses with an independently corrected external FlowRL copy. The first critic loss moved from −1.0320573 to −0.53093672.
+- Built both distributions from the local code and test commits. The base and test environments passed `uv pip check`. All 37 external test dependencies matched [constraints-cpu.txt](constraints-cpu.txt). The source tests, package modules and both notices matched the checkout. Base-wheel QSM and decoded DPPO examples ran without optional dependencies. No GPU or benchmark runs.
+- **181 passed** on Linux x86-64 CPU with Python 3.11.18 and JAX 0.5.3 using `python -I -m pytest -q -W error` from the extracted source distribution against the clean installed wheel at `f93eec6`. This includes seeded behavior, full learner restart and the separate decoded DPPO checks. The standalone suite excludes the external pin’s known ignored-vmap-keyword warning.
 
 ## Deferred explicitly
 DIPO/DIME and further online diffusion approaches only on request. No benchmark projects, experiment scripts, environment-specific hyperparameters, conventional baselines, training curves, execution budgets, simulator setup or benchmark results in the core. Downstream benchmark design/implementation is a separate repository/task after owner approval.

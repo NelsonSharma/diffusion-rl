@@ -61,11 +61,19 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - D35. Use a fixed lowest-index argmax for unordered categories and explicit scalar thresholds for naturally ordered ranks. Decode the raw endpoint once for execution. Retain the float32 endpoint, chain and frozen transition scores alongside the separate int32 execution record. Reject inconsistent records before updates. Save the decoder and configuration in schema 1 under distinct types.
 - D36. Leave all six off-policy algorithms continuous-only. DPMD and QVPO would need additional justification of critic and regularizer semantics. The other four face gradient or energy-measure issues. See [the assessment](ALGORITHMS.md#why-the-other-agents-remain-continuous). No discrete diffusion or surrogate gradients.
 
+## Pre-release stabilization
+
+- D37. Preserve the DPMD exponential tilt using a per-state maximum shift before temperature scaling and softmax. DPMD and SDAC require two or more training candidates for critic-dependent weighting. Single-candidate evaluation and the iDEM action gradient remain supported.
+- D38. Share the positive normal float32 floor check across both matched DPPO interfaces. D16 and D17 still govern sampling, scoring and rollout behavior.
+- D39. Supersede the exploration key reuse in D24. QSM and iDEM split off an independent noise key after a public behavior draw. Same-version checkpoints include the advanced key.
+- D40. Supersede D26’s batch-dependent draw. Select the sampled return per transition using the same lower-mean critic as the backup, with ties assigned to the second critic.
+
 ## Open (resolve before relevant work; do not block unrelated phases)
 - Confirm final package name and release licensing with the owner before a release. Retain the upstream notices.
 - Broader Python and accelerator support and a release dependency lock.
 - Final public API naming, JAX state facade and data representations; evolve from tested upstream, document stable contracts.
-- Any change to the retained DACER target selection or QSM/iDEM exploration keys requires owner review. Broader numerical coverage of the five integrations. The default DPPO mismatch is retained explicitly for source compatibility.
+- Decide whether to adopt the remaining [DACER and QVPO author rules](UPSTREAM.md#author-implementation-differences). Broader DACER alignment would change the running-scale state and target update cadence. QVPO alignment would separate target and behavior counts and change the sampling law, ranking and entropy term.
+- Broader numerical coverage of the five integrations. The default DPPO mismatch is retained explicitly for source compatibility.
 - Additional sampler and prediction combinations require independent validation. Phase 2 covers only DDPM epsilon prediction.
 - Whether to extend the parameter-only model contract to mutable collections in future work.
 - Extending discrete execution beyond the two fixed DPPO maps, including grouped or learned decoding, requires separate justification, owner approval and tests.

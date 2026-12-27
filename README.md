@@ -4,7 +4,9 @@ A standalone Python/JAX library for online reinforcement learning with **continu
 
 **Phase 7 implemented.** All seven algorithms retain continuous diffusion and continuous-action defaults. [Decoded DPPO](#decoded-dppo) can execute a single discrete category through a fixed decoder. See the [derivation](ALGORITHMS.md#phase-7-derivation-for-decoded-dppo), [CPU checks](ROADMAP.md#phase-7-verification-record) and [source differences](UPSTREAM.md#phase-7-decoded-dppo).
 
-**Known limits.** The pinned [DACER sample selection](ALGORITHMS.md#dacer) depends on batch order. QSM and iDEM retain FlowRL's exploration key reuse. QVPO retains the pin's [0,1) uniform augmentation. These distinctions matter when comparing with the papers.
+**Pre-release corrections.** [DACER](ALGORITHMS.md#dacer) now pairs target samples per transition. DPMD uses stable particle weights. Set `num_particles >= 2` for DPMD and `num_reverse_samples >= 2` for SDAC. Matched DPPO requires a positive normal float32 standard deviation floor. QSM and iDEM use separate exploration keys, changing fixed-seed behavior streams. See the [comparison record](UPSTREAM.md#stabilization-comparisons) before comparing runs across versions.
+
+**Pending method decisions.** QVPO still uses FlowRL’s training ranking, one public behavior draw and [0,1) entropy augmentation. DACER still uses the shared running scale and FlowRL actor and update schedules. See the [author implementation differences](UPSTREAM.md#author-implementation-differences).
 
 **DPPO migration.** Collect fresh rollouts and stack the metadata returned by `sample_actions`. Chain-only batches from Phase 1 lack the required per-step behavior scores. Supply the final pre-reset observation at time limits. The default `transition_mode="flowrl"` preserves the upstream sampling and approximate scoring rules. Set `transition_mode="matched_gaussian"` in `DPPODiffusionConfig` for stochastic transitions with matching joint Gaussian log densities, including the last step. See [transition laws and limitations](ALGORITHMS.md#continuous-diffusion-and-dppo).
 

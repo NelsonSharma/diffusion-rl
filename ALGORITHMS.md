@@ -4,7 +4,7 @@
 
 All seven agents predict epsilon. For a continuous noise schedule with coefficients a(t) and s(t), forward noise gives `x_t = a(t) x_0 + s(t) epsilon`, with `a² + s² = 1`. The default K-step grid is uniform from 0.001 to 0.9946 for cosine and to 1 for linear. All agents support both schedules. Off-policy actors default to cosine. The reverse scan runs from i = K to 1. Define `bar_i = a(t_i)²`, `alpha_i = bar_i / bar_(i-1)` and `beta_i = 1 - alpha_i`. The reverse mean uses FlowRL's DDPM coefficients on the current noisy action and the predicted clean action. With `clip_sampler=True`, sampling clips the clean estimate before computing this mean. No final action clamp is applied. Even with clipping, outputs can exceed the configured bounds.
 
-Let f denote the positive `min_logprob_denoising_std` and let `u_i` equal sqrt(beta_i) for i > 1 and zero at i = 1.
+Let f denote the positive `min_logprob_denoising_std` and let `u_i` equal sqrt(beta_i) for i > 1 and zero at i = 1. Matched transitions require f to be representable as a positive normal float32. A floor that rounds or flushes to zero would make the final Gaussian singular.
 
 | DPPO transition mode | Sampling | Score for each recorded transition |
 |---|---|---|
@@ -32,13 +32,13 @@ Use the same diffusion config for forward noising, sampling, reference policies 
 
 ## DPMD update
 
-The critic bootstraps from the smaller of two target Q estimates at a single next action from the online actor. Only true terminals suppress bootstrapping. The actor samples reference-policy particles, adds configured noise and weights particles by the softmax of the mean online Q divided by temperature. The weights are scaled by particle count before averaging the squared epsilon error capped at 3 per element. Temperature optimization uses the stabilized particle entropy, target KL and log particle count. Critic targets use EMA. Reference parameters are copied after update index zero and at each configured interval. Best-of-N evaluation ranks whole vectors by the lower twin Q and remains stochastic.
+The critic bootstraps from the smaller of two target Q estimates at a single next action from the online actor. Only true terminals suppress bootstrapping. The actor samples reference-policy particles, adds configured noise and weights particles by the softmax of the mean online Q divided by temperature. Subtract the maximum Q in each row before dividing by temperature. This leaves the softmax unchanged in real arithmetic and avoids subtracting a rounded log normalizer at a large common offset. The weights are scaled by particle count before averaging the squared epsilon error capped at 3 per element. Temperature optimization uses the stabilized particle entropy, target KL and log particle count. Critic targets use EMA. Reference parameters are copied after update index zero and at each configured interval. Best-of-N evaluation ranks whole vectors by the lower twin Q and remains stochastic.
 
 See [source and paper comparisons](UPSTREAM.md#phase-2-comparisons) for the differences among these implementations and the original papers.
 
 ## Phase 4 update contracts
 
-The five additions follow the [pinned FlowRL versions](UPSTREAM.md#phase-4-cross-checks). They use the external [off-policy interface](DESIGN.md#additional-off-policy-agents). The scalar critics regress the one-step backup `r + discount * (1-terminal) * min Q_target(next_obs, next_action)` using mean squared error. QVPO selects a target-actor candidate. QSM, iDEM and SDAC draw one online-actor next action. Critic targets track the updated critic with the configured EMA rate. DACER has a separate distributional loss.
+The five additions build on the [pinned FlowRL versions](UPSTREAM.md#phase-4-cross-checks) with [documented corrections](UPSTREAM.md#stabilization-comparisons). They use the external [off-policy interface](DESIGN.md#additional-off-policy-agents). The scalar critics regress the one-step backup `r + discount * (1-terminal) * min Q_target(next_obs, next_action)` using mean squared error. QVPO selects a target-actor candidate. QSM, iDEM and SDAC draw one online-actor next action. Critic targets track the updated critic with the configured EMA rate. DACER has a separate distributional loss.
 
 ### DACER
 
@@ -50,7 +50,7 @@ clip(R² / (d² + 0.1), 0.1, 10) * (H(m,y) + s * (d² - H(stop_gradient(m),b)) /
 
 The running scale starts at 1 and tracks the mean predicted scale with the critic EMA rate. On actor updates, differentiate through the DDPM scan to maximize the smaller pre-update online mean. The actor loss uses the generated vector before exploration and final clipping. Sampling for the backup and entropy adds `exp(log_alpha) * noise_scaler` times standard Gaussian noise, then clips actions. Fit a full-covariance Gaussian mixture per state. The entropy surrogate sums the categorical weight entropy and weighted Gaussian entropies, then averages over states. Optimize `log_alpha * (entropy - target_entropy)` on the post-actor samples. This surrogate is not an exact mixture or action log density.
 
-**Open discrepancy.** The pin reduces the critic axis before comparing rows 0 and 1 of the minimum means. This picks the first or second critic's sampled returns for the entire batch, so the scale loss depends on row order. For one row, both indices resolve to row zero and the second sample wins. Phase 4 reproduces this behavior for source comparison. The authors select the sample from the lower-mean critic separately per transition. Changing the pin's selection requires owner review. The regression case in [test_online.py](tests/test_online.py) demonstrates the difference.
+**Target selection correction.** Compare the two means before reducing the critic axis. For each transition use the first critic’s sample if its mean is lower and the second sample otherwise, including ties. The pin compares batch rows after reduction and selects one critic for the whole batch. The [regression](tests/test_online.py) checks permutations, singletons and ties against the authors’ rule.
 
 ### QVPO
 
@@ -62,10 +62,10 @@ Write the noisy replay action as `x = a * action + s * epsilon` with positive si
 
 - **QSM** computes g, the action gradient of mean twin Q at x using the just-updated target. The epsilon target is `-s * g / (temp * (mean(abs(g)) + 1e-6))`. The scale averages all examples and coordinates.
 - **SDAC and iDEM** draw R Gaussian proposals z truncated so `u = (x + s*z)/a` stays within the reverse bounds. Replace NaNs in the truncated noise with independently drawn, clipped normal noise as in the pin. Normalize weights over the proposal axis per observation.
-- **SDAC** uses minimum pre-update online Q at u. With `w = softmax(Q / temp)`, minimize the mean of `w * (epsilon_pred + z)²` across proposals, batch and coordinates. Preserve the extra factor 1/R from the mean after normalization.
+- **SDAC** uses minimum pre-update online Q at u. With `w = softmax(Q / temp)`, minimize the mean of `w * (epsilon_pred + z)²` across proposals, batch and coordinates. Preserve the extra factor 1/R from the mean after normalization. DPMD and SDAC require at least two training candidates. A one-element softmax always gives weight one, eliminating the critic signal in both actor losses. iDEM still uses the Q gradient with a single proposal.
 - **iDEM** uses the newly updated minimum target Q and its action gradient g at u. Set `c = temp * (mean(abs(g)) + 1e-6)` across all proposals, examples and coordinates. Fit `-(s/a) * sum(softmax(Q/c) * g/c)` with the sum over proposals. Pairwise minimum preserves the equal-gradient tie case under JIT. The underlying energy sampling paper does not define this RL agent.
 
-QSM and iDEM add Gaussian exploration noise only for public behavior draws. FlowRL uses the post-sampling key for this draw and retains it for the next split. This reuse is a reproducibility limitation. A fresh split would change the fixed-seed behavior stream.
+QSM and iDEM add Gaussian exploration noise only for public behavior draws. Split the post-sampling key into the next learner key and a separate noise key. This preserves the noise law and changes the fixed-seed stream after a behavior call. Evaluation and the Bellman update do not draw this noise.
 
 ## Scope and order
 
