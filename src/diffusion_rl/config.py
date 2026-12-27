@@ -191,7 +191,7 @@ class DPMDConfig(_AgentConfig):
         if not isinstance(self.temp_optimizer, AdamConfig):
             raise TypeError("temp_optimizer requires AdamConfig")
         _count("num_samples", self.num_samples)
-        _count("num_particles", self.num_particles)
+        _count("num_particles", self.num_particles, minimum=2)
         _count("old_policy_update_interval", self.old_policy_update_interval)
         _finite(critic_lr=self.critic_lr, temp_lr=self.temp_lr, target_kl=self.target_kl,
                 additive_noise=self.additive_noise, discount=self.discount, ema=self.ema)
@@ -223,6 +223,10 @@ class DPPODiffusionConfig(_DiffusionConfig):
         _finite(min_logprob_denoising_std=self.min_logprob_denoising_std)
         if self.min_logprob_denoising_std <= 0:
             raise ValueError("min_logprob_denoising_std must be positive")
+        if self.transition_mode == "matched_gaussian":
+            limits = jnp.finfo(jnp.float32)
+            if not float(limits.tiny) <= self.min_logprob_denoising_std <= float(limits.max):
+                raise ValueError("Matched DPPO requires a positive normal float32 noise floor")
 
 
 @dataclass(frozen=True)
@@ -281,9 +285,6 @@ class DecodedDPPOConfig(DPPOConfig):
             raise TypeError("Decoded DPPO requires ArgmaxDecoder or OrdinalBins")
         if self.diffusion.transition_mode != "matched_gaussian":
             raise ValueError("Decoded DPPO requires matched_gaussian transitions")
-        limits = jnp.finfo(jnp.float32)
-        if not float(limits.tiny) <= self.diffusion.min_logprob_denoising_std <= float(limits.max):
-            raise ValueError("Decoded DPPO requires a positive normal float32 noise floor")
         if self.action_bounds is not None:
             raise ValueError("Decoded DPPO cannot combine a decoder with action_bounds")
 
@@ -357,7 +358,7 @@ class SDACConfig(_ScoreConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        _count("num_reverse_samples", self.num_reverse_samples)
+        _count("num_reverse_samples", self.num_reverse_samples, minimum=2)
         _count("critic_ensemble_size", self.critic_ensemble_size)
         if not self.diffusion.x_min <= 0 <= self.diffusion.x_max or self.diffusion.x_min == self.diffusion.x_max:
             raise ValueError("SDAC reverse bounds must span zero with positive width")

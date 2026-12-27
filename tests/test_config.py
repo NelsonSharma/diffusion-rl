@@ -8,7 +8,7 @@ from diffusion_rl import DPMDAgent, DPPOAgent
 
 
 @pytest.mark.parametrize("settings", [
-    {"num_particles": 1.5}, {"num_samples": False}, {"old_policy_update_interval": 0},
+    {"num_particles": 1}, {"num_particles": 1.5}, {"num_samples": False}, {"old_policy_update_interval": 0},
     {"additive_noise": -0.1}, {"target_kl": float("nan")}, {"ema": 1.2},
     {"temp_lr": float("inf")}, {"critic_hidden_dims": (0,)},
 ])
@@ -51,3 +51,10 @@ def test_incompatible_options(dpmd_config, dppo_config):
 def test_invalid_diffusion(dppo_config, settings):
     with pytest.raises((TypeError, ValueError)):
         replace(dppo_config.diffusion, **settings)
+
+
+@pytest.mark.parametrize("floor", [1e-50, 1e-40, 1e40])
+def test_matched_floor_must_survive_float32(dppo_config, floor):
+    with pytest.raises(ValueError, match="float32"):
+        replace(dppo_config.diffusion, transition_mode="matched_gaussian",
+                min_logprob_denoising_std=floor)

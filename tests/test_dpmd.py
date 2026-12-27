@@ -5,16 +5,25 @@ import jax.numpy as jnp
 import numpy as np
 
 from diffusion_rl import Batch, DPMDAgent
-from diffusion_rl.dpmd import jit_sample_actions, solve_normalizer_exp
+from diffusion_rl.dpmd import _particle_weights, jit_sample_actions
 
 
 def test_particle_weights():
     q = jnp.array([[1., 3., 2.], [-20., -20., -20.]])
     temp = 0.75
-    weights = jnp.exp((q - solve_normalizer_exp(q, temp)) / temp)
+    weights = _particle_weights(q, temp)
     expected = np.exp((np.asarray(q) - np.max(q, axis=1, keepdims=True)) / temp)
     expected /= expected.sum(axis=1, keepdims=True)
     np.testing.assert_allclose(weights, expected, atol=2e-6)
+
+
+def test_particle_weights_at_large_offsets():
+    q = jnp.array([[1e8, 1e8], [1000., 1000.0001], [1e36, 1e36]], dtype=jnp.float32)
+    weights = jax.jit(_particle_weights)(q, 1e-4)
+    centered = np.asarray(q, dtype=np.float64)
+    expected = np.exp((centered - centered.max(axis=1, keepdims=True)) / 1e-4)
+    np.testing.assert_allclose(weights, expected / expected.sum(axis=1, keepdims=True), atol=1e-6)
+    np.testing.assert_allclose(weights.sum(axis=1), 1., atol=1e-6)
 
 
 def test_dpmd_reference_updates(dpmd_config, parity_inputs):

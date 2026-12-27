@@ -16,9 +16,10 @@ from .networks import _actor, _critic
 from .types import Batch, Metric, Param, PRNGKey
 
 
-def solve_normalizer_exp(q: jnp.ndarray, temp: float):
-    nu = temp * jax.nn.logsumexp(q / temp, axis=-1, keepdims=True)
-    return nu
+def _particle_weights(q: jax.Array, temp: jax.Array) -> jax.Array:
+    """Normalize per state, removing the common Q offset before temperature scaling."""
+    centered = q - q.max(axis=-1, keepdims=True)
+    return jax.nn.softmax(centered / temp, axis=-1)
 
 
 @partial(jax.jit, static_argnames=("discount", "target_kl", "num_particles", "ema", "additive_noise"))
@@ -89,8 +90,7 @@ def jit_update_dpmd(
     )(batch.obs, action_batch)
     q_batch = q_batch.mean(axis=0).squeeze(-1)
 
-    nu = solve_normalizer_exp(q_batch, temp())
-    weights = jnp.exp((q_batch - nu) / temp())
+    weights = _particle_weights(q_batch, temp())
     ent_weights = jnp.maximum(weights, 1e-6)
     ent_weights = ent_weights / ent_weights.sum(axis=-1, keepdims=True)
     entropy = - jnp.sum(ent_weights * jnp.log(ent_weights+1e-6), axis=-1)
