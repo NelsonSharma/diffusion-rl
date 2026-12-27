@@ -148,6 +148,7 @@ class DPMDAgent(OffPolicyAgent):
     https://arxiv.org/pdf/2502.00361
     """
     name = "DPMDAgent"
+    _state_fields = OffPolicyAgent._state_fields + ("actor_target", "temp")
 
     def __init__(self, obs_dim: int, act_dim: int, cfg: DPMDConfig, seed: int) -> None:
         if not isinstance(cfg, DPMDConfig):

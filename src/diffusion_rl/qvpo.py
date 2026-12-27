@@ -138,6 +138,7 @@ class QVPOAgent(OnlineAgent):
     """Q-weighted variational policy optimization with EMA actor and critics."""
 
     name = "QVPOAgent"
+    _state_fields = OnlineAgent._state_fields + ("actor_target", "running_q_mean", "running_q_std")
 
     def __init__(self, obs_dim: int, act_dim: int, cfg: QVPOConfig, seed: int):
         if not isinstance(cfg, QVPOConfig):

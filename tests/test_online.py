@@ -9,41 +9,14 @@ import numpy as np
 import pytest
 
 from diffusion_rl import (
-    Batch, DACERAgent, DACERConfig, IDEMAgent, IDEMConfig, OffPolicyDiffusionConfig,
+    DACERAgent, DACERConfig, IDEMAgent, IDEMConfig,
     QSMAgent, QSMConfig, QVPOAgent, QVPOConfig, SDACAgent, SDACConfig,
 )
 from diffusion_rl._off_policy import reverse_samples
 from diffusion_rl.dacer import _estimate_entropy, _select_target
 from diffusion_rl.networks import Network
 from diffusion_rl.qvpo import _best_advantage
-
-
-def config(cls, **changes):
-    """Static options for the fixed-key comparison. No environment parameters."""
-    diffusion = OffPolicyDiffusionConfig(
-        hidden_dims=(8,), activation="mish", lr=.001, time_dim=4, steps=2,
-        clip_sampler=True, x_min=-1., x_max=1.,
-    )
-    options = dict(critic_hidden_dims=(8,), critic_activation="elu", critic_lr=.001,
-                   discount=.9, ema=.1, diffusion=diffusion)
-    options.update({
-        QSMConfig: dict(num_samples=2, temp=.7),
-        IDEMConfig: dict(num_samples=2, temp=.7, num_reverse_samples=4),
-        SDACConfig: dict(num_samples=2, temp=.7, num_reverse_samples=4, critic_ensemble_size=3),
-        QVPOConfig: dict(num_behavior_samples=2, num_evaluate_samples=3, num_train_samples=4,
-                         entropy_coef=.01, clip_grad_norm=1.),
-        DACERConfig: dict(entropy_num_samples=16, alpha_lr=.001, update_actor_every=2,
-                          update_alpha_every=3, noise_scaler=.1, reward_scale=1.5),
-    }[cls])
-    options.update(changes)
-    return cls(**options)
-
-
-@pytest.fixture
-def batch(parity_inputs):
-    obs, rewards, terminal = parity_inputs
-    actions = jnp.array([[.2, -.1], [-.5, .7], [.6, .2], [-.3, -.9]])
-    return Batch(obs, actions, rewards, terminal, obs + 1)
+from online_inputs import config
 
 
 def check_ema(new, old, target, rate):

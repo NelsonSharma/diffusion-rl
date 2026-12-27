@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from diffusion_rl import DPMDConfig, DPMDDiffusionConfig, DPPOConfig, DPPODiffusionConfig
+from diffusion_rl import Batch, DPMDConfig, DPMDDiffusionConfig, DPPOConfig, DPPODiffusionConfig
 
 
 @pytest.fixture(autouse=True)
@@ -54,3 +54,10 @@ def parity_inputs():
 @pytest.fixture
 def parity_dppo(dppo_config):
     return replace(dppo_config, num_epochs=2, diffusion=replace(dppo_config.diffusion, steps=4))
+
+
+@pytest.fixture
+def batch(parity_inputs):
+    obs, rewards, terminal = parity_inputs
+    actions = jnp.array([[.2, -.1], [-.5, .7], [.6, .2], [-.3, -.9]])
+    return Batch(obs, actions, rewards, terminal, obs + 1)

@@ -227,6 +227,7 @@ class DACERAgent(OnlineAgent):
     """Distributional actor-critic with entropy-regulated exploration."""
 
     name = "DACERAgent"
+    _state_fields = OnlineAgent._state_fields + ("log_alpha", "running_mean_q_std")
     capabilities = Capabilities(Batch, "twin_gaussian_q")
 
     def __init__(self, obs_dim: int, act_dim: int, cfg: DACERConfig, seed: int):
