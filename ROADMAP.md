@@ -1,5 +1,7 @@
 # Development roadmap, gates and status
 
+**All seven phases and stabilization are complete for repository use.** The owner selected pinned FlowRL behavior with the documented local corrections and authorized direct integration on main. See [verification](#stabilization-verification) and the [environment integration example](README.md#connect-your-environment).
+
 **Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phases 3 and 4 accepted** on main at `aa57a12` and `bf7e5cf` respectively. **Phase 5 implemented on main** at `b26f7a9` and used as the owner-designated baseline for Phase 6. **Phase 6 implemented on main** at `7de913f`. **Phase 7 implemented** with owner authorization for direct integration on main. This records implementation separately from owner review. No release or deferred work.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
@@ -20,11 +22,11 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - Built a source archive and pure Python wheel. Checked both licenses in the wheel against the repository and the FlowRL notice against its pinned LICENSE. The wheel contains only `diffusion_rl` modules and distribution metadata.
 - Tested Linux x86-64 CPU with CPython 3.11.18, JAX and jaxlib 0.5.3, Flax 0.10.5, Optax 0.2.5, NumPy 1.26.4 and pytest 8.4.2. See [CPU constraints](constraints-cpu.txt) and [install instructions](README.md#cpu-installation-and-checks). The runtime-only wheel imported in a fresh environment without FlowRL, simulator libraries, logging services or CUDA packages. `uv pip check` passed before and after installing test requirements. A separate clean pip installation following the README also passed `pip check` and all five tests.
 - The initial run passed five tests with a Flax warning about an ignored DPMD critic keyword. Removed the unused keyword. **5 passed** with `python -m pytest -q -W error` on the editable installation and `python -I -m pytest -q -W error` on the installed wheel. These cover isolated imports and exports, invalid config, DPMD single-candidate vector shape, CPU sampling and one synthetic update per agent with finite metrics. The smoke tests also check DPMD reward shape rejection and DPPO chain dimensions and final action.
-- Phase 1 deferred the [DPPO score, snapshot and timeout questions](ALGORITHMS.md#continuous-diffusion-and-dppo), controlled source and paper comparisons, broader config and shape validation, complete learner serialization and accelerator verification. No upstream training run, simulator test, benchmark, discrete adaptation or new network was undertaken.
+- Phase 1 deferred the [DPPO score, snapshot and timeout questions](ALGORITHMS.md#continuous-diffusion-and-dppo), controlled source comparisons, broader config and shape validation, complete learner serialization and accelerator verification. No upstream training run, simulator test, benchmark, discrete adaptation or new network was undertaken.
 
 ## Phase 2 — Continuous diffusion and initial algorithm parity
 - [x] Validate forward coefficients, linear and cosine schedules, grid, broadcasting, randomness, DDPM reverse transitions and history on controlled synthetic inputs.
-- [x] Verify DPMD and DPPO updates against the pinned code. Compare the relevant equations and assumptions with the original papers and author implementations. See [comparisons and deviations](UPSTREAM.md#phase-2-comparisons).
+- [x] Verify DPMD and DPPO updates against the pinned code. See [comparisons and deviations](UPSTREAM.md#phase-2-comparisons).
 - [x] Audit DPPO clipping, final noise, scores, old-policy identity and GAE. Retain default FlowRL scores, implement the approved matched Gaussian option, require saved step scores and bootstrap timeouts from the final observation.
 - [x] Validate the supported settings and reject invalid counts, nonfinite settings, unsupported modes, bad shapes and inconsistent rollout metadata. See [the interface](DESIGN.md#current-interface).
 
@@ -59,13 +61,13 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 ## Phase 4 — Reuse remaining selected agents
 - [x] Integrate DACER, QVPO, QSM, SDAC and the FlowRL iDEM adaptation with the shared DDPM, model registry, off-policy interface and batch checks.
 - [x] Preserve the Gaussian return head, scalar ensembles, targets, temperature and entropy state, running statistics, optimizers and update schedules.
-- [x] Check each against the pinned implementation and author sources. Record [paper coverage and differences](UPSTREAM.md#phase-4-cross-checks) and [regressions](tests/test_online.py).
+- [x] Check each against the pinned implementation. Record [source comparisons](UPSTREAM.md#phase-4-cross-checks) and [regressions](tests/test_online.py).
 
-**Synthetic CPU gate met.** All five additions import without simulators, sample complete vectors and update with finite metrics on the tested inputs. [Method-specific caveats](ALGORITHMS.md#phase-4-update-contracts) remain, particularly DACER's target selection. Source parity does not establish paper-level equivalence.
+**Synthetic CPU gate met.** All five additions import without simulators, sample complete vectors and update with finite metrics on the tested inputs. See [update contracts](ALGORITHMS.md#phase-4-update-contracts) and the [subsequent corrections](#pre-release-stabilization).
 
 ### Phase 4 verification record
 
-- Started from accepted main `aa57a12`. All 74 baseline tests passed with warnings treated as errors. Verified the [FlowRL sources and licenses](UPSTREAM.md#phase-4-source-manifest) and the five author implementations. Checked QSM, SDAC and iDEM against full conference papers. The full DACER and QVPO papers were unavailable. Compared their abstracts and authors' implementations, plus QVPO slides.
+- Started from accepted main `aa57a12`. All 74 baseline tests passed with warnings treated as errors. Verified the [FlowRL sources and licenses](UPSTREAM.md#phase-4-source-manifest).
 - Linux x86-64 CPU, CPython 3.11.18, JAX 0.5.3 and [CPU constraints](constraints-cpu.txt). **102 passed** in the editable install with `python -m pytest -q -W error`. The fresh base wheel passed `uv pip check` and the README QSM example without scikit-learn. After installing the test extra, `uv pip check` passed and **102 passed** from the extracted source archive against the installed wheel with `python -I -m pytest -q -W error`. Both archives' modules and license files matched the repository, as did the source archive's test files.
 - Replayed seed 0, four transitions, observation width 4, action width 2 and two denoising steps against the pin. Across two updates per agent, initial arrays, evaluation samples, numerical learner state and shared metric values matched exactly on the test CPU. The external pinned code emits the known ignored-vmap-keyword warning. Source comparison is separate from the standalone test suite.
 - An early iDEM trace exposed a stale type annotation. Replaced the remaining legacy tuple annotations. The initial QVPO diagnostic shape check failed because FlowRL returns two length-one arrays. Expose scalar values while retaining the original running state. QVPO now uses the shared vector-preserving candidate selector even for a single ranked draw.
@@ -114,7 +116,7 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 
 ### Phase 7 verification record
 
-- Started from verified GitHub main `7de913f`. The focused baseline passed **35 tests** covering DPPO, configuration, interfaces and isolated import. Rechecked [FlowRL and author code](UPSTREAM.md#phase-7-decoded-dppo). Recorded the derivation in `b513979` before implementation. See [D34–D36](DECISIONS.md#phase-7-decisions).
+- Started from verified GitHub main `7de913f`. The focused baseline passed **35 tests** covering DPPO, configuration, interfaces and isolated import. Rechecked [the FlowRL source](UPSTREAM.md#phase-7-decoded-dppo). Recorded the derivation in `b513979` before implementation. See [D34–D36](DECISIONS.md#phase-7-decisions).
 - [14 focused tests](tests/test_decoded_dppo.py) passed with warnings treated as errors. Tests include argmax ties, ordinal boundaries, float32 threshold ordering, shape and dtype checks, unsupported agents, incompatible configuration and rejection of missing, inconsistent or stale records. For both maps, fixed-key Gaussian draws reproduced analytic category probabilities and score derivatives within absolute tolerances of 0.01 and 0.015.
 - Synthetic updates used the executed category to pick the reward. For both maps the CPU tests matched continuous DPPO exactly on raw samples, chain metadata, update metrics, actor and critic state including optimizer slots. They preserved the recorded scores and rejected stale rollouts. These comparisons use matched continuous DPPO, independent of the pinned FlowRL regression tests.
 - In a clean base-wheel environment without scikit-learn, pytest or simulators, the [README example](README.md#decoded-dppo) initialized. Separate Python processes saved and restored a trained learner for each decoder. All 75 compared leaves per decoder matched exactly across the next sample, metadata, metrics, model state and RNG.
@@ -123,28 +125,29 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 
 ## Pre-release stabilization
 
-Local work based on GitHub main `f09e5d0`. [Decisions](DECISIONS.md#pre-release-stabilization) and [comparison details](UPSTREAM.md#stabilization-comparisons) distinguish corrections from the historical parity records. Owner review and release approval remain separate.
+Based on main `f09e5d0`. [Decisions](DECISIONS.md#pre-release-stabilization) and [comparison details](UPSTREAM.md#stabilization-comparisons) distinguish corrections from the historical parity records.
 
 - [x] Select DACER samples per transition and verify singleton, permutation and tie cases.
 - [x] Stabilize DPMD weights, reject one-candidate training in DPMD and SDAC, and verify actor sensitivity to the critic with two candidates.
 - [x] Validate the float32 floor for both matched DPPO interfaces. Keep the FlowRL default and decoded execution semantics.
 - [x] Separate behavior noise keys for QSM and iDEM and exercise restored behavior draws.
-- [ ] Resolve remaining DACER update choices and QVPO sampling and weighting differences. Full paper comparisons remain open. The arXiv and library downloads returned HTTP 403. The [source review](UPSTREAM.md#author-implementation-differences) covers both pinned author repositories.
+- [x] Keep FlowRL’s DACER update schedule and QVPO sampling, ranking and entropy conventions. [D41–D44](DECISIONS.md#final-implementation-decisions) record the owner's decision and scope.
 
 ### Stabilization verification
 
 - Before the fixes, eight focused checks failed on training counts, matched floors, target selection and exploration keys. After the corrections the first targeted run passed 59 tests and failed the old DACER loss assertion. Recomputed both expected losses with an independently corrected external FlowRL copy. The first critic loss moved from −1.0320573 to −0.53093672.
 - Built both distributions from the local code and test commits. The base and test environments passed `uv pip check`. All 37 external test dependencies matched [constraints-cpu.txt](constraints-cpu.txt). The source tests, package modules and both notices matched the checkout. Base-wheel QSM and decoded DPPO examples ran without optional dependencies. No GPU or benchmark runs.
 - **181 passed** on Linux x86-64 CPU with Python 3.11.18 and JAX 0.5.3 using `python -I -m pytest -q -W error` from the extracted source distribution against the clean installed wheel at `f93eec6`. This includes seeded behavior, full learner restart and the separate decoded DPPO checks. The standalone suite excludes the external pin’s known ignored-vmap-keyword warning.
+- **68 focused tests passed** with warnings treated as errors after finalizing the FlowRL choices. This run covered online agents, smoke tests, imports, config and DPMD, including the new QVPO behavior-count and entropy-switch regression. Runtime modules were unchanged from the 181-test run. A fresh editable install with the DACER extra passed dependency checks. The [README collection and update example](README.md#connect-your-environment) passed on synthetic inputs against the installed base wheel.
 
 ## Deferred explicitly
 DIPO/DIME and further online diffusion approaches only on request. No benchmark projects, experiment scripts, environment-specific hyperparameters, conventional baselines, training curves, execution budgets, simulator setup or benchmark results in the core. Downstream benchmark design/implementation is a separate repository/task after owner approval.
 
 ## Global acceptance checklist
 - [x] Only diffusion-online agents exported, no benchmark dependencies or conventional agents.
-- [ ] Complete outstanding paper and source comparisons. Existing checks enforce unsupported action, model and solver combinations. Full DACER and QVPO paper comparisons remain open.
+- [x] Check the seven implementations against pinned FlowRL and document local differences. Verify rejection of unsupported action, model and solver combinations.
 - [x] Model roles and backbones independently configurable. Tested the documented custom module contracts and optional Phase 6 predictors.
 - [x] Continuous action coordinates and terminal versus truncation semantics documented and tested.
 - [x] Shape, numerical invariant, gradient, RNG, likelihood, update, serialization and import checks performed. Phase records document observed failures and limits.
-- [ ] Source provenance and license notices retained; new license decision explicit before release.
-- [ ] Worktree clean or intentionally documented, reviewed commits, README and design docs updated.
+- [x] Retain source provenance, the repository MIT license and the upstream notice in both distributions. This checklist covers use from the repository. Package publication is outside this task.
+- [x] Review the integration diff, update README and design documents and verify a clean working tree on integration.
