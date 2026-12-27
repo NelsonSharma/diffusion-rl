@@ -2,7 +2,7 @@
 
 A standalone Python/JAX library for online reinforcement learning with **continuous diffusion policies**. The library provides algorithms and reusable mathematical, neural-network and state/data components. Applications own environments, collection loops, experiment budgets, evaluation and benchmarking.
 
-**Phase 5 implemented.** DPMD, DPPO, DACER, QVPO, QSM, SDAC and FlowRL's online iDEM adaptation now support per-role Adam settings, explicit action conversion and resumable learner checkpoints. All use continuous DDPM epsilon predictors and independently configurable model roles. See the [CPU verification record](ROADMAP.md#phase-5-verification-record) and [method differences](UPSTREAM.md#phase-4-cross-checks).
+**Phase 6 implemented.** Choose a [conditional 1D U-Net or transformer](#conditional-vector-denoisers) for continuous vector epsilon prediction. Existing network defaults and agent interfaces remain available. See the [CPU verification record](ROADMAP.md#phase-6-verification-record) and [method differences](UPSTREAM.md#phase-4-cross-checks).
 
 **Known limits.** The pinned [DACER sample selection](ALGORITHMS.md#dacer) depends on batch order. QSM and iDEM retain FlowRL's exploration key reuse. QVPO retains the pin's [0,1) uniform augmentation. These distinctions matter when comparing with the papers.
 
@@ -89,6 +89,25 @@ agent = DPMDAgent(obs_dim=4, act_dim=2, cfg=cfg, seed=0)
 ```
 
 The same role settings work for DPPO with a scalar V instead of twin Q. Its actor must be deterministic given the current noisy action, time and observation. See [model contracts](DESIGN.md#model-configuration), [custom modules and batch checks](tests/test_interfaces.py) and [schedule settings](ALGORITHMS.md#schedule-settings).
+
+## Conditional vector denoisers
+
+Starting with the QSM `cfg` from the off-policy example, choose one of these two predictors. Each acts on the coordinates of a single noisy action. The time embedding, observation encoder and critic remain independent.
+
+```python
+from dataclasses import replace
+from diffusion_rl.networks import Transformer, UNet1D
+
+unet = UNet1D(channels=(16, 32), groups=4, conditioning="film")
+transformer = Transformer(depth=2, model_dim=32, num_heads=4, ffn_dim=64)
+diffusion = replace(cfg.diffusion, hidden_dims=None, activation=None, predictor=unet)
+agent = QSMAgent(4, 2, replace(cfg, diffusion=diffusion), seed=0)
+
+other = replace(diffusion, predictor=transformer)
+attention_agent = QSMAgent(4, 2, replace(cfg, diffusion=other), seed=0)
+```
+
+The default `patch_size=1` gives one position per coordinate. Larger patches must divide the action width. Use U-Net locality only when adjacent coordinates have a meaningful order. Both return the original action width and support [learner checkpoints](DESIGN.md#learner-checkpoints). DPPO requires zero actor dropout. See [shape, conditioning and architecture options](DESIGN.md#conditional-vector-denoisers). Image observations and action sequences remain outside this interface.
 
 ## Start here
 

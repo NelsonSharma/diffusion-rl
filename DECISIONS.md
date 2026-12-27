@@ -49,6 +49,12 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - D29. Supersede the checkpoint deferral in D14. Store complete learner snapshots with versioned Flax MessagePack, the pinned revision and typed configs. Rebuild static functions locally. Custom modules and factories require caller-supplied identifiers and definitions. External data and RNGs remain caller-owned. See [restart requirements](DESIGN.md#learner-checkpoints).
 - D30. Keep the existing development distribution and CPU constraints. Verify the installed dependency closure and test the wheel from the extracted source distribution. Keep DACER's extra optional and accelerators outside the CPU requirements. A release requires separate approval.
 
+## Phase 6 decisions
+
+- D31. Add [conditional 1D U-Net and transformer specs](DESIGN.md#conditional-vector-denoisers) only in the epsilon predictor role. Feed each the noisy action and an independent context. Reuse the existing time, observation and custom fusion interfaces. Keep the original single-input path for previously supported predictors.
+- D32. Partition the action vector into adjacent, equal patches. Preserve every leading axis independently. Require exact divisibility, restore odd spatial lengths against U-Net skips and remove the optional transformer context token before projecting back to A coordinates. This defines a fixed vector model with an ordering assumption.
+- D33. Extend the schema 1 allowlist with the two new spec types. Existing config fields and parameter paths stay intact. Reuse the off-policy dropout streams and reject stochastic DPPO actors. No new dependency, action space, solver or training rule.
+
 ## Open (resolve before relevant work; do not block unrelated phases)
 - Confirm final package name and release licensing with the owner before a release. Retain the upstream notices.
 - Broader Python and accelerator support and a release dependency lock.

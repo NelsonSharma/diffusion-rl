@@ -1,6 +1,6 @@
 # Development roadmap, gates and status
 
-**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phases 3 and 4 accepted** on main at `aa57a12` and `bf7e5cf` respectively. **Phase 5 implemented** with owner authorization for a direct push to main. This records implementation separately from owner review. No release or Phase 6 work.
+**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phases 3 and 4 accepted** on main at `aa57a12` and `bf7e5cf` respectively. **Phase 5 implemented on main** at `b26f7a9` and used as the owner-designated baseline for Phase 6. **Phase 6 implemented** with authorization for a direct push to main. This records implementation separately from owner review. No release or Phase 7 work.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
 
@@ -89,10 +89,21 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - Limits include caller-owned data, trusted snapshots and custom definitions, same-stack CPU verification, and the [existing algorithm discrepancies](ALGORITHMS.md#phase-4-update-contracts). No upstream checkpoint migration, GPU results, long-run stability or benchmark claims. Release approval remains separate.
 
 ## Phase 6 — Optional additional networks
-- [ ] Conditional 1D U-Net; configurable shape/conditioning/time embeddings and exact epsilon output.
-- [ ] Conditional transformer; configurable depth/heads/model/FFN dimensions and supported shapes.
-- [ ] Validate with generic synthetic tests and compatible agents. No forced changes to mathematical update, unsupported image/sequence claims, or environment-specific assumptions.
-Gate: compatible network contract tests and stable existing defaults; no claim of universal architecture applicability if unsupported.
+- [x] Add a conditional [1D U-Net](DESIGN.md#conditional-vector-denoisers) with configurable patch width, channels, block count, kernel, groups, conditioning, activation and dropout. Restore exact action width across odd lengths.
+- [x] Add a conditional transformer with configurable depth, model and feed-forward widths, heads, patch width, positions, conditioning, activation and dropout. Both predictors reuse the time and observation roles.
+- [x] Validate synthetic shapes, conditioning gradients, independent examples, role restrictions, training, scoring and checkpoint compatibility. Retain vector observations and actions.
+
+**Phase 6 CPU gate met.** Both optional predictors preserve the vector epsilon contract. The full suite passed, including the existing default-model and source comparison fixtures. These checks establish compatibility on the tested synthetic inputs.
+
+### Phase 6 verification record
+
+- Started from GitHub main `b26f7a9`. All **131 baseline tests passed** on CPU with warnings treated as errors. Rechecked the [FlowRL predictor boundary](UPSTREAM.md#phase-6-predictor-extensions). [D31–D33](DECISIONS.md#phase-6-decisions) describe the local extensions and unchanged mathematical contracts.
+- **23 network checks passed** in [test_denoisers.py](tests/test_denoisers.py). They cover JIT, nested vmap, gradients through action, time, observation and parameters, custom fusion, singleton and odd lengths, non-unit patches, alternate conditioning, dropout reproducibility and invalid combinations.
+- **Four agent tests passed** in [test_conditional_agents.py](tests/test_conditional_agents.py). Both predictors changed parameters after DPMD particle and DPPO rollout updates. DPMD reference copies and next samples after restore matched exactly. Matched DPPO scores agreed with summed coordinate Gaussian log densities at every tested step using the actor's reverse statistics.
+- A separate installed-wheel smoke check exercised DACER, QVPO, QSM, SDAC and iDEM with both predictors. All ten combinations produced finite [4,2] samples, finite metrics and model state, and changed predictor parameters after one update. Used [off-policy settings](tests/online_inputs.py), the [four-transition batch](tests/conftest.py), seed 3 and the [same predictor sizes, conditioner and diffusion time endpoint](tests/test_conditional_agents.py) with dropout zero.
+- A clean base wheel initialized both [README examples](README.md#conditional-vector-denoisers) without optional packages. It also loaded the Phase 5 QSM checkpoint and reproduced the saved next-step metrics, sample, model state and RNG exactly across 87 leaves.
+- **158 tests passed** with `python -I -m pytest -q -W error` from the extracted source archive against the installed wheel on Linux x86-64 CPU, CPython 3.11.18 and JAX 0.5.3. Both the base and test installations passed `uv pip check`. All 37 external test-environment packages matched [CPU constraints](constraints-cpu.txt). Verified modules and both license files in the wheel and source archive and tests in the source archive. No additional dependencies.
+- Limits include fixed-width vector inputs, action ordering assumptions and quadratic attention memory. No image or sequence interface, performance claim, accelerator validation or change to the [known method differences](ALGORITHMS.md#phase-4-update-contracts).
 
 ## Phase 7 — Optional discrete compatibility research
 - [ ] Assess DPPO latent continuous action + deterministic decoder (argmax for unordered categories; scalar bins only for ordinal) for exact stochastic chain update and reward semantics; document derivation and limitations before implementation.

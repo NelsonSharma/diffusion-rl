@@ -86,14 +86,34 @@ Each role below accepts an unbound Linen module or a zero-argument factory retur
 | Diffusion `conditioner` **network** | Observation → features | MLP (128, 128) with the predictor activation, Mish for a custom predictor |
 | Diffusion `time_embedding` | Time of width 1 → `time_dim` | `"learnable_fourier"`, even width ≥2. Also `"positional"` with even width ≥4 and integer `max_positions` ≥2 (default 10000). Custom widths need only be positive. |
 | Diffusion `time_projection` **network** | Embedded time → features | Two Mish layers of width `time_dim` |
-| Diffusion `fusion` | Noisy action, projected time, encoded observation → features | Concatenation in that order |
-| Diffusion `predictor` **network** | Fused features → epsilon of width A | MLP using `hidden_dims`, `activation` |
+| Diffusion `fusion` | Noisy action, projected time, encoded observation → features | Concatenate all three for vector MLPs and custom predictors. Concatenate time and observation for the two conditional predictors. |
+| Diffusion `predictor` **network** | Fused features → epsilon of width A. [Conditional predictors](#conditional-vector-denoisers) take the noisy vector and context separately. | MLP using `hidden_dims`, `activation` |
 | Agent config `critic_backbone` **network** | Off-policy concatenated observation and action, or DPPO observation → features | MLP using `critic_hidden_dims`, `critic_activation` |
 | Agent config `critic_head` **network** | Critic features → one scalar per example, two raw coordinates for DACER | Orthogonal dense linear map with zero bias |
 
 Set both corresponding legacy width and activation fields to `None` for an explicit predictor or critic backbone. The other fields are independent. The library supplies output width A for registered predictors and 1 for scalar heads. DACER requires width 2, split into a mean and a raw scale transformed by softplus. Each returned tensor is [2,...,1]. Custom modules supply their own projections. DPMD maps two critics over separate parameter and dropout keys, giving [2,...,1]. DPPO returns [...,1]. Parameter initialization and tracing check shape and dtype. They cannot certify a user module's semantics or nonzero gradients. See [examples and gradient tests](tests/test_interfaces.py).
 
 Models store trainable parameters and explicit RNGs. Initialization rejects unhandled variable collections such as BatchNorm statistics. Keep module settings static, hashable and compatible with JIT and vmap. Off-policy actor losses and all critic losses run with `training=True` and split the model's dropout stream. Sampling, targets, ranking, advantage estimates and DPPO actor scoring use inference mode. Registered DPPO actor dropout is rejected. Custom DPPO actors must give deterministic outputs for fixed inputs and parameters, including during updates. Never pool over the batch or depend on the minibatch order.
+
+### Conditional vector denoisers
+
+`diffusion_rl.networks.UNet1D` and `Transformer` are frozen, keyword-only specs for the diffusion `predictor` role. Set `hidden_dims=None` and `activation=None` on the diffusion config. Pass the spec itself to the agent. Other roles retain their existing independent settings. A spec's `build()` also returns a standalone Linen module with call signature `(x, context, *, training=False)`.
+
+The noisy action `x` has float32 shape [...,A]. The backbone still embeds and projects diffusion time, then encodes the observation. Their concatenation gives a float32 context [...,C]. An optional custom `fusion(x, time, observation, training=...)` supplies this context instead. The original noisy vector always reaches these two predictors separately. Both return an unbounded float32 epsilon estimate [...,A]. The public actor call and chain metadata stay unchanged.
+
+- Choose a positive `patch_size=P` dividing A (default 1). The adapter groups adjacent action coordinates into L=A/P positions with P channels. It folds all leading axes into independent examples, then restores them after projection. Convolution, attention and normalization never mix examples, particles, rollout steps or denoising steps.
+- Both specs support the registered activations (default `"silu"`) and dropout in [0,1) (default 0). Training with nonzero dropout needs a `dropout` RNG. Evaluation is deterministic for fixed inputs and parameters. DPPO rejects nonzero actor dropout. All settings and widths are static. New shapes or settings may require JAX recompilation and new parameters.
+- These predictors assume a fixed coordinate ordering. U-Net locality is useful only if the ordering has meaning. With one position there is no spatial downsampling or interaction between distinct action positions. The grouping adds no observation images, action horizons, sequence masks or temporal model.
+
+**UNet1D.** Supply `channels` as a tuple of at least two widths, from full resolution to bottleneck. Each encoder level after the first starts with a stride-two convolution and SAME padding, giving length ceil(L/2). The decoder repeats positions twice, crops the extra rightmost position for odd lengths and concatenates the matching encoder skip along channels. A final per-position dense projection to P channels restores exactly A coordinates.
+
+Each encoder, bottleneck and decoder level uses `blocks_per_level` residual blocks (default 1). Each block applies a convolution, GroupNorm over positions and channel groups, context modulation, activation, dropout and a second convolution. A linear shortcut matches changing widths. `conditioning="film"` applies `(1 + scale) * h + shift` using a learned context projection at each block. `"add"` learns only the shift. All convolutions use `kernel_size` (default 3). Choose positive integer counts. `groups` (default 1) must divide every width, with at least two channels per group so normalization has multiple values even at length one.
+
+**Transformer.** Supply positive integers `depth`, `model_dim`, `num_heads` and `ffn_dim`. The model width must be at least two and divisible by the head count. Each action patch is projected to model width. A separately projected context enters as one prefix token (`conditioning="token"`, default) or is added to each action embedding (`"add"`). `position="learned"` uses a trainable table. `"sinusoidal"` uses fixed sine and cosine pairs with base 10000. These positions are distinct from diffusion time.
+
+Each block uses pre-LayerNorm, bidirectional multi-head self-attention and a two-layer feed-forward network with the configured hidden width and activation. Dropout acts on both residual updates. Attention memory grows quadratically with token count. The output discards the context token when present, applies LayerNorm and projects each action token to P coordinates.
+
+Both specs round-trip through [schema 1](#learner-checkpoints) without a custom registry. A checkpoint with either new type requires a reader that knows that type. Older configurations retain their fields and parameter paths.
 
 ### DPPO rollout metadata
 
@@ -125,7 +145,7 @@ Working import name: diffusion_rl (owner can rename). Actual folders may differ 
 |---|---|
 | algorithms | DPMD, DPPO, DACER, QVPO, QSM, SDAC, iDEM and their typed algorithm states |
 | diffusion | Continuous noising, schedules, reverse samplers, parameterization, transition probability helpers |
-| networks | MLP, residual MLP, Simba, BroNet; later conditional U-Net/transformer; registry/factories and compatible custom modules |
+| networks | MLP, residual MLP, Simba, BroNet, conditional 1D U-Net and transformer, factories and compatible custom modules |
 | models | Role-specific denoiser/conditioner, time embedding, critic/value heads, state/optimizer wrappers |
 | actions | Neutral space specifications, continuous mappings; optional validated discrete codecs (not implemented by default) |
 | config | Typed validated algorithm, diffusion, model, optimizer and action configurations |
@@ -165,7 +185,7 @@ The mathematical role is independent of neural architecture. Use Flax Linen comp
 - Explicit support for training vs inference, initialization, RNG/dropout, optimizer state and optional mutable Flax collections only if implemented. Reject unsupported module features instead of silently discarding state. Network module injection/factory can coexist with string-configured registered components.
 - Reuse MLP, ResidualMLP, Simba and BroNet (if compatible); expose independent widths, depths, activations, normalization, dropout, initialization, expansion factor as implemented. Simba requires consistent hidden widths in the upstream version.
 - Expose condition encoder widths independently (upstream often hardcodes [128,128]); Fourier/sinusoidal embedding types and dimensions.
-- New optional components: conditional 1D U-Net and transformer denoisers, with explicit shape adaptation/conditioning and output projection back to epsilon. U-Net channels, down/up blocks, kernel size, groups, etc.; transformer depth, model dimension, heads, FFN size, positional/time/observation conditioning. These are not upstream features and must be tested before claims of support. They are optional, not required for vector observations or first algorithm parity.
+- [Optional conditional vector denoisers](#conditional-vector-denoisers) include a 1D U-Net and a transformer, with explicit shape adaptation/conditioning and output projection back to epsilon. U-Net channels, down/up blocks, kernel size, groups, etc.; transformer depth, model dimension, heads, FFN size, positional/time/observation conditioning. These are not upstream features and must be tested before claims of support. They are optional, not required for vector observations or first algorithm parity.
 - User-defined compatible Flax modules must be usable without editing algorithm source; independently configure optimizers/learning rates for roles where relevant.
 
 ## 6. Configuration

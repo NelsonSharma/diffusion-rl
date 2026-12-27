@@ -8,6 +8,14 @@
 - License: MIT, copyright (c) 2022 typoverflow. Full exact notice in THIRD_PARTY_NOTICES.md. Check source headers and transitive third-party notices before import. Keep attribution and record the original paths plus modifications.
 - Phase 1 fetched the exact commit by SHA over Git HTTPS, checked out detached HEAD, verified a clean checkout and ran `git fsck --full`. The root tree is `6624db395c50dd32a0d121029b8ddf6ae7fc307d` (242 tracked files). The committer time matches the pin. The upstream package identifies itself as 0.2.0.
 
+## Phase 6 predictor extensions
+
+Rechecked the pinned [DDPM backbone](https://github.com/typoverflow/flow-rl/blob/bae22f4cad3f9ce0a220aceb877b0e979de89808/flowrl/flow/ddpm.py#L70-L96) in `flowrl/flow/ddpm.py` (blob `715f8770dce2d47e93cde746137fbe162a9fdb99`) and the `flowrl/module` inventory. The pin embeds time and observations, concatenates them with the noisy action and applies the injected noise predictor. Neither requested architecture is in that inventory.
+
+The [conditional predictors](src/diffusion_rl/_denoisers.py) are local Linen implementations. No additional upstream code or weights were copied. They reuse the existing activation helper, embedding and projection paths and receive the action separately from the conditioning features. The existing MLP, residual, Simba, BroNet and custom predictor paths still receive a single fused tensor. The existing FlowRL notice and dependencies remain unchanged.
+
+The new predictors supply epsilon to the same continuous DDPM. No change to scoring, probability laws, clipping, critic heads, losses or update schedules. [Phase 6 checks](ROADMAP.md#phase-6-verification-record) test the new contracts and existing source fixtures. The optional models have no pinned FlowRL counterpart for direct numerical parity.
+
 ## Phase 5 state and configuration
 
 Rechecked the clean pin above and [FlowRL's base agent](https://github.com/typoverflow/flow-rl/blob/bae22f4cad3f9ce0a220aceb877b0e979de89808/flowrl/agent/base.py#L112-L146) (blob `74e25dbd309a4f2462e92f4f18d920fe130298c6`). Its Orbax path saves selected model TrainStates and rebuilds their optimizer trees. It omits agent and model RNG streams, non-model counters and running statistics needed here. The local [checkpoint module](src/diffusion_rl/_checkpoint.py) uses Flax serialization with explicit state fields and config reconstruction. It has its own schema and no FlowRL file compatibility.
