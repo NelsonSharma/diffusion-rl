@@ -81,6 +81,28 @@ def test_source_replay(batch, agent_type, cfg_type, actor_losses, critic_losses)
             assert np.isfinite(list(metrics.values())).all()
 
 
+def test_qvpo_flowrl_behavior_count_and_entropy_switch(batch):
+    """The backup count does not affect collection. Zero still adds training rows."""
+    def draw_and_update(count, coef):
+        cfg = config(QVPOConfig, num_behavior_samples=count, entropy_coef=coef)
+        agent = QVPOAgent(4, 2, cfg, seed=0)
+        actions, _ = agent.sample_actions(batch.obs, deterministic=False)
+        metrics = agent.train_step(batch, step=0)
+        return actions, metrics, agent.rng
+
+    actions, one, key = draw_and_update(1, 0.)
+    more_actions, five, more_key = draw_and_update(5, 0.)
+    np.testing.assert_array_equal(actions, more_actions)
+    np.testing.assert_array_equal(key, more_key)
+    np.testing.assert_allclose(one["loss/actor_loss"], five["loss/actor_loss"], rtol=2e-5)
+    np.testing.assert_allclose([one["loss/critic_loss"], five["loss/critic_loss"]],
+                               [.81242305, 1.0749766], rtol=2e-5)
+    _, disabled, disabled_key = draw_and_update(1, -1.)
+    np.testing.assert_allclose([one["loss/actor_loss"], disabled["loss/actor_loss"]],
+                               [.066265434, .4949781], rtol=2e-5)
+    assert not np.array_equal(key, disabled_key)
+
+
 def test_advantage_selection_and_single_candidate(batch):
     q = jnp.array([[2., 5., -1.], [0., -2., -1.]])
     actions = jnp.arange(12).reshape(2, 3, 2)

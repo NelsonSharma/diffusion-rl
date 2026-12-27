@@ -32,7 +32,7 @@ Treat these documents as the design baseline. Explicit later instructions from t
 
 ## Engineering expectations
 
-- Read actual files and the original paper/author implementation where uncertainty affects correctness. Audit upstream before copying; don't blindly copy its entire dependency tree.
+- Use the pinned FlowRL implementation as the algorithm reference. Check the code and synthetic regression cases when behavior is uncertain. Preserve the documented local corrections and opt-in variants in DECISIONS.md. Audit upstream before copying and keep its unrelated dependencies out of the package.
 - Prefer a minimal dependency graph and public API, explicit JAX state/RNG semantics and small pure mathematical primitives. Keep generic numerical training operations independent of host collection.
 - Separate on-policy and off-policy batch contracts. Preserve termination versus truncation, policy snapshot/chain data where required, and complete resumable learner state.
 - Type and document public APIs, including shape, dtype, bounds, stochastic semantics and any JIT/static restrictions. Do not claim every hyperparameter can change without recompilation.

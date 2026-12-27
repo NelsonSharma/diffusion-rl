@@ -34,7 +34,7 @@ Use the same diffusion config for forward noising, sampling, reference policies 
 
 The critic bootstraps from the smaller of two target Q estimates at a single next action from the online actor. Only true terminals suppress bootstrapping. The actor samples reference-policy particles, adds configured noise and weights particles by the softmax of the mean online Q divided by temperature. Subtract the maximum Q in each row before dividing by temperature. This leaves the softmax unchanged in real arithmetic and avoids subtracting a rounded log normalizer at a large common offset. The weights are scaled by particle count before averaging the squared epsilon error capped at 3 per element. Temperature optimization uses the stabilized particle entropy, target KL and log particle count. Critic targets use EMA. Reference parameters are copied after update index zero and at each configured interval. Best-of-N evaluation ranks whole vectors by the lower twin Q and remains stochastic.
 
-See [source and paper comparisons](UPSTREAM.md#phase-2-comparisons) for the differences among these implementations and the original papers.
+See the [pinned source comparisons](UPSTREAM.md#phase-2-comparisons) and [stabilization checks](UPSTREAM.md#stabilization-comparisons).
 
 ## Phase 4 update contracts
 
@@ -50,7 +50,7 @@ clip(R² / (d² + 0.1), 0.1, 10) * (H(m,y) + s * (d² - H(stop_gradient(m),b)) /
 
 The running scale starts at 1 and tracks the mean predicted scale with the critic EMA rate. On actor updates, differentiate through the DDPM scan to maximize the smaller pre-update online mean. The actor loss uses the generated vector before exploration and final clipping. Sampling for the backup and entropy adds `exp(log_alpha) * noise_scaler` times standard Gaussian noise, then clips actions. Fit a full-covariance Gaussian mixture per state. The entropy surrogate sums the categorical weight entropy and weighted Gaussian entropies, then averages over states. Optimize `log_alpha * (entropy - target_entropy)` on the post-actor samples. This surrogate is not an exact mixture or action log density.
 
-**Target selection correction.** Compare the two means before reducing the critic axis. For each transition use the first critic’s sample if its mean is lower and the second sample otherwise, including ties. The pin compares batch rows after reduction and selects one critic for the whole batch. The [regression](tests/test_online.py) checks permutations, singletons and ties against the authors’ rule.
+**Target selection correction.** Compare the two means before reducing the critic axis. For each transition use the first critic’s sample if its mean is lower and the second sample otherwise, including ties. The pin compares batch rows after reduction and selects one critic for the whole batch. The [regression](tests/test_online.py) checks permutations, singletons and ties against the per-transition rule.
 
 ### QVPO
 
@@ -63,13 +63,13 @@ Write the noisy replay action as `x = a * action + s * epsilon` with positive si
 - **QSM** computes g, the action gradient of mean twin Q at x using the just-updated target. The epsilon target is `-s * g / (temp * (mean(abs(g)) + 1e-6))`. The scale averages all examples and coordinates.
 - **SDAC and iDEM** draw R Gaussian proposals z truncated so `u = (x + s*z)/a` stays within the reverse bounds. Replace NaNs in the truncated noise with independently drawn, clipped normal noise as in the pin. Normalize weights over the proposal axis per observation.
 - **SDAC** uses minimum pre-update online Q at u. With `w = softmax(Q / temp)`, minimize the mean of `w * (epsilon_pred + z)²` across proposals, batch and coordinates. Preserve the extra factor 1/R from the mean after normalization. DPMD and SDAC require at least two training candidates. A one-element softmax always gives weight one, eliminating the critic signal in both actor losses. iDEM still uses the Q gradient with a single proposal.
-- **iDEM** uses the newly updated minimum target Q and its action gradient g at u. Set `c = temp * (mean(abs(g)) + 1e-6)` across all proposals, examples and coordinates. Fit `-(s/a) * sum(softmax(Q/c) * g/c)` with the sum over proposals. Pairwise minimum preserves the equal-gradient tie case under JIT. The underlying energy sampling paper does not define this RL agent.
+- **iDEM** uses the newly updated minimum target Q and its action gradient g at u. Set `c = temp * (mean(abs(g)) + 1e-6)` across all proposals, examples and coordinates. Fit `-(s/a) * sum(softmax(Q/c) * g/c)` with the sum over proposals. Pairwise minimum preserves the equal-gradient tie case under JIT. This is FlowRL’s online adaptation.
 
 QSM and iDEM add Gaussian exploration noise only for public behavior draws. Split the post-sampling key into the next learner key and a separate noise key. This preserves the noise law and changes the fixed-seed stream after a behavior call. Evaluation and the Bellman update do not draw this noise.
 
 ## Scope and order
 
-Use the pinned FlowRL implementations as the starting point, preserving their behavior before generalized refactoring. Compare with original papers and official implementations where appropriate. No claim of reproduction until verified. Paper year denotes publication or initial preprint as applicable.
+Use pinned FlowRL and the documented local corrections as the implementation reference. See the [decision record](DECISIONS.md#final-implementation-decisions).
 
 | Algorithm | Learning | FlowRL agent file | Core model contract | Priority |
 |---|---|---|---|---|
@@ -83,32 +83,7 @@ Use the pinned FlowRL implementations as the starting point, preserving their be
 
 Paths above are relative to upstream flowrl/. All seven have synthetic CPU coverage. The table describes the original integration order.
 
-### DPMD
-[Efficient Online Reinforcement Learning for Diffusion Policy (ICML 2025)](https://proceedings.mlr.press/v267/ma25d.html). Reweighted score matching for mirror descent. Preserve reference policy updates, target critic, temperature optimizer, sampled particles and weighting. Expose discount, EMA, number of particles/candidates, target KL, temperature learning rate, reference update frequency, additive noise, diffusion and optimizer settings. Do not confuse policy-space KL with discrete category KL.
-
-### DPPO
-[Diffusion Policy Policy Optimization (ICLR 2025)](https://arxiv.org/abs/2409.00588), [official implementation](https://github.com/irom-princeton/dppo). On-policy PPO over internal denoising transitions, not ordinary exact action-marginal PPO. Supports from-scratch configurations in official repo; pretrained policies are not required in our initial scope. Preserve chain likelihoods, behavior policy consistency, advantages, gamma and GAE lambda, denoising discount, clip parameters, value regression/optional clipping, minibatch/epoch settings, minimum transition std and gradient clipping as actually supported. Exact DDPM likelihoods require matched sampling, including final-step handling and clipping. Other solvers cannot be offered without valid likelihoods. Extract generic PPO math helpers from upstream conventional PPO module without retaining its agent.
-
-### DACER references
-[Diffusion Actor-Critic with Entropy Regulator (NeurIPS 2024)](https://arxiv.org/abs/2405.15177), [official JAX repo](https://github.com/happy-yan/DACER-Diffusion-with-Online-RL). Critic-guided actor update through generated actions; Gaussian distributional critic head predicts mean and positive standard deviation, not just scalar Q. Regulates additive action exploration noise using entropy estimated with a Gaussian mixture (scikit-learn in FlowRL). Expose entropy sampling and estimator parameters where legitimate, alpha initialization/LR, target entropy, noise scale, actor/alpha update periods, critic ensemble, discount/EMA, reward scale and diffusion/optimizer settings. No environment-specific entropy default; preserve original dimension-based convention unless explicitly varied/documented. Verify critic aggregation and distributional loss.
-
-### QVPO references
-[Diffusion-based Reinforcement Learning via Q-weighted Variational Policy Optimization (NeurIPS 2024)](https://arxiv.org/abs/2405.16173), [official PyTorch repo](https://github.com/wadx2019/qvpo). Use Q-based weights on continuous action/noise training with behavior/evaluation candidate selection and entropy regularizer. Preserve target actor and critic semantics. Expose weight transformation, train/behavior/evaluation candidate counts, entropy term, discount/EMA, clipping and optimizer settings. Author repo may have later implementation changes: pin the version when comparing; distinguish paper from extensions.
-
-### QSM
-[Learning a Diffusion Model Policy from Rewards via Q-Score Matching (ICML 2024)](https://proceedings.mlr.press/v235/psenka24a.html), [official repo](https://github.com/escontra/score_matching_rl). Relates diffusion score/noise to critic gradient in continuous action. Critic backbone must be differentiable in action; preserve target selection, scaling, noise-level and score-matching objective. Expose temperature/Q-score scaling, candidate count, discount/EMA and noise/sampler options where supported.
-
-### SDAC
-[Efficient Online Reinforcement Learning for Diffusion Policy (ICML 2025)](https://proceedings.mlr.press/v267/ma25d.html). Energy-based score matching with reweighted reverse samples, critic-derived exponential weights, continuous maximum-entropy context. Preserve temperature, reverse sample count, action bounds, critic ensemble, discount/EMA, diffusion/optimizer settings. Do not reinterpret latent entropy as category entropy.
-
-### iDEM
-FlowRL adapts [Iterated Denoising Energy Matching](https://arxiv.org/abs/2402.06121) to policy optimization; agent subclasses QSM and uses weighted critic gradients over reverse samples. Preserve shared QSM critic logic and distinct actor update. Expose temperature, reverse-sample count and inherited parameters. Attribute the FlowRL adaptation accurately, not the original paper as a standalone online RL benchmark without verification.
-
-## Future candidates (not initial work)
-
-- DIPO ([2023 paper](https://arxiv.org/abs/2305.13122)): online critic action refinement.
-- DIME ([ICML 2025](https://proceedings.mlr.press/v267/celik25a.html), [repo](https://github.com/ALRhub/DIME)): diffusion maximum-entropy RL. Distinct from iDEM.
-Neither is present as a standalone agent in the inspected pinned FlowRL tree. Do not add until separately agreed; do not introduce specialized actor acceleration, flow-only policies or unrelated planning methods.
+For the supported settings and sampling rules, see the [DPMD and DPPO interfaces](DESIGN.md#current-interface) and [additional off-policy agents](DESIGN.md#additional-off-policy-agents). DIPO and DIME remain outside the supported set.
 
 ## Phase 7 derivation for decoded DPPO
 

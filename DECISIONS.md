@@ -18,12 +18,12 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 
 - D11. Use the working distribution name `diffusion-rl` and Python import `diffusion_rl`. Keep the repository MIT license as supplied and carry the FlowRL MIT notice separately. The public review branch is authorized. Merging and releasing remain separate decisions.
 - D12. Limit the initial package to the upstream MLP and continuous DDPM paths of DPMD and DPPO. Config dataclasses expose the settings used by those paths. The tested CPU versions are recorded in `constraints-cpu.txt`. Accelerator testing is deferred.
-- D13. Preserve the upstream DPPO chain scores, constant clipping and timeout approximation pending the parity audit. Preserve DPMD's stochastic best-of-N ranking and apply the owner-approved shape fix for one candidate. See [ALGORITHMS.md](ALGORITHMS.md#continuous-diffusion-and-dppo).
+- D13. Preserve the upstream DPPO chain scores, constant clipping and timeout approximation for the Phase 1 baseline. D16–D17 supersede these rules. Preserve DPMD's stochastic best-of-N ranking and apply the owner-approved shape fix for one candidate. See [ALGORITHMS.md](ALGORITHMS.md#continuous-diffusion-and-dppo).
 - D14. Use external transition and rollout batches, derive DPPO minibatch size from rollout axes and leave behavior-policy identity with the caller. Omit the upstream partial checkpoint interface until full resumption can be addressed.
 
 ## Phase 2 decisions
 
-- D15. Retain pinned DPMD behavior. The paper, author repository and FlowRL differ in normalization, temperature and update schedules. The [comparison record](UPSTREAM.md#phase-2-comparisons) distinguishes those choices.
+- D15. Retain FlowRL’s finite-particle DPMD weighting, KL temperature objective and update schedules. See the [source comparison](UPSTREAM.md#phase-2-comparisons) and D37 for numerical stabilization.
 - D16. Keep `flowrl` as the default DPPO transition mode. Its clipped scores are approximate. The owner approved the optional `matched_gaussian` mode. Use a shared clean-action estimate, mean and sampling/scoring floor on every transition, with a stochastic final step and unclamped joint Gaussian log density. Keep the same PPO surrogate. No other solver or prediction type is enabled.
 - D17. Supersede the DPPO timeout and behavior rules of D13–D14 with owner approval. Require collection-time per-step scores and preserve them across epochs. Require matching actor step, mode and sampled endpoint. Bootstrap timeouts from the supplied final observation. Cut the trace on either boundary and give true termination priority. This changes the required rollout metadata for both modes.
 - D18. Keep the Phase 1 host interface and external data ownership. Validate supported config fields and batch contracts before numerical updates. The caller retains responsibility for using one learner and supplying actual final observations. The step and mode markers cannot identify arbitrary external parameter substitutions.
@@ -68,14 +68,18 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - D39. Supersede the exploration key reuse in D24. QSM and iDEM split off an independent noise key after a public behavior draw. Same-version checkpoints include the advanced key.
 - D40. Supersede D26’s batch-dependent draw. Select the sampled return per transition using the same lower-mean critic as the backup, with ties assigned to the second critic.
 
-## Open (resolve before relevant work; do not block unrelated phases)
-- Confirm final package name and release licensing with the owner before a release. Retain the upstream notices.
-- Broader Python and accelerator support and a release dependency lock.
-- Final public API naming, JAX state facade and data representations; evolve from tested upstream, document stable contracts.
-- Decide whether to adopt the remaining [DACER and QVPO author rules](UPSTREAM.md#author-implementation-differences). Broader DACER alignment would change the running-scale state and target update cadence. QVPO alignment would separate target and behavior counts and change the sampling law, ranking and entropy term.
-- Broader numerical coverage of the five integrations. The default DPPO mismatch is retained explicitly for source compatibility.
+## Final implementation decisions
+
+- D41. The owner selected the pinned FlowRL source as the reference for all seven methods. Use source comparisons, numerical invariants and integration tests for acceptance. Keep the approved DPPO paths, decoded execution and D37–D40 corrections.
+- D42. Retain DACER’s shared running scale, pre-exploration actor objective, post-actor entropy estimate and critic target EMA on every update. Preserve the separate actor and alpha periods and the per-transition sample correction.
+- D43. Retain QVPO’s mean-Q training ranking, best-candidate advantage, minimum-Q backup ranking and single public behavior draw. Preserve the backup count named `num_behavior_samples`. Use [0,1) uniform augmentation for nonnegative coefficients. Negative coefficients disable it. See [controlled checks](UPSTREAM.md#flowrl-behavior-checks).
+- D44. Use the existing `diffusion-rl` development package, `diffusion_rl` import, MIT license, upstream notices and tested CPU constraints for direct repository use. The owner authorized integration on main. Distribution publication is a separate operation.
+
+## Scope boundaries
+
+- CPU Python 3.11 is the verified setup. Accelerator execution and other interpreter versions are unverified. Default DPPO scores retain FlowRL’s approximation.
 - Additional sampler and prediction combinations require independent validation. Phase 2 covers only DDPM epsilon prediction.
-- Whether to extend the parameter-only model contract to mutable collections in future work.
+- Flax modules must use parameter-only state. Mutable collections are unsupported.
 - Extending discrete execution beyond the two fixed DPPO maps, including grouped or learned decoding, requires separate justification, owner approval and tests.
 - Any benchmark projects, environment selections, metrics and comparison baselines belong to later separate work, not the core plan.
 
