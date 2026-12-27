@@ -75,7 +75,7 @@ class SDACAgent(OnlineAgent):
 
     def sample_actions(self, obs: jax.Array, deterministic: bool = True) -> tuple[jax.Array, Metric]:
         """Advance RNG for [B,O] float32 input. Rank stochastic [B,A] draws or draw once."""
-        self._check_obs(obs)
+        self._check_sample(obs, deterministic)
         count = self.cfg.num_samples if deterministic else 1
         self.rng, actions = jit_sample_actions(self.rng, self.actor, self.critic, obs, count, count > 1)
         return (actions if count > 1 else actions[:, 0]), {}

@@ -7,7 +7,6 @@ from typing import Tuple
 
 import jax
 import jax.numpy as jnp
-import optax
 
 from ._base import OffPolicyAgent
 from ._diffusion import ContinuousDDPM
@@ -48,21 +47,19 @@ class OnlineAgent(OffPolicyAgent):
                      clip_grad_norm: float | None = None) -> None:
         cfg: _OffPolicyConfig = self.cfg
         diff = cfg.diffusion
-        lr = diff.lr
-        if diff.lr_decay_steps is not None:
-            lr = optax.linear_schedule(diff.lr, diff.end_lr, diff.lr_decay_steps, diff.lr_decay_begin)
         obs = jnp.ones((1, self.obs_dim))
         action = jnp.ones((1, self.act_dim))
         actor_def = _actor(diff, self.act_dim)
         inputs = (action, jnp.zeros((1, 1)), obs)
         self.actor = ContinuousDDPM.create(
-            actor_def, actor_rng, inputs, self.act_dim, diff, optax.adam(lr), clip_grad_norm,
+            actor_def, actor_rng, inputs, self.act_dim, diff,
+            cfg.actor_optimizer._build(diff.lr, legacy=diff), clip_grad_norm,
         )
         if target_actor:
             self.actor_target = ContinuousDDPM.create(actor_def, actor_rng, inputs, self.act_dim, diff)
         critic_def = Ensemblize(_critic(cfg, gaussian=gaussian), ensemble_size)
         self.critic = Model.create(critic_def, critic_rng, (obs, action),
-                                   optax.adam(cfg.critic_lr), clip_grad_norm)
+                                   cfg.critic_optimizer._build(cfg.critic_lr), clip_grad_norm)
         self.critic_target = Model.create(critic_def, critic_rng, (obs, action))
         self._n_training_steps = 0
 

@@ -5,7 +5,6 @@ from typing import Tuple
 
 import jax
 import jax.numpy as jnp
-import optax
 
 from ._base import BaseAgent, check_array
 from ._diffusion import ContinuousDDPM
@@ -221,7 +220,7 @@ class DPPOAgent(BaseAgent):
                 cfg.diffusion.min_logprob_denoising_std
                 if cfg.diffusion.transition_mode == "matched_gaussian" else None
             ),
-            optimizer=optax.adam(learning_rate=cfg.actor_lr),
+            optimizer=cfg.actor_optimizer._build(cfg.actor_lr),
             clip_grad_norm=cfg.max_grad_norm,
         )
 
@@ -230,7 +229,7 @@ class DPPOAgent(BaseAgent):
             critic_def,
             critic_rng,
             inputs=(jnp.ones((1, obs_dim)),),
-            optimizer=optax.adam(learning_rate=cfg.critic_lr),
+            optimizer=cfg.critic_optimizer._build(cfg.critic_lr),
             clip_grad_norm=cfg.max_grad_norm,
         )
 

@@ -165,7 +165,7 @@ class QVPOAgent(OnlineAgent):
 
     def sample_actions(self, obs: jax.Array, deterministic: bool = True) -> tuple[jax.Array, Metric]:
         """Advance RNG for float32 [B,O] input. Rank evaluation draws or sample one [B,A]."""
-        self._check_obs(obs)
+        self._check_sample(obs, deterministic)
         count = self.cfg.num_evaluate_samples if deterministic else 1
         self.rng, actions = jit_sample_actions(self.rng, self.actor, self.critic, obs, count, deterministic)
         return (actions if deterministic else actions[:, 0]), {}

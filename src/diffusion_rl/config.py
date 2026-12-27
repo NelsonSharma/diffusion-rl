@@ -5,8 +5,67 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
+import optax
+
+from .actions import ActionBounds
 from ._validation import _count, _finite
 from .networks import ModuleSpec, Network, NetworkSpec, _select
+
+
+def _validate_decay(end_lr: float | None, steps: int | None, begin: int) -> None:
+    _count("lr_decay_begin", begin, minimum=0)
+    if steps is None:
+        if end_lr is not None or begin:
+            raise ValueError("Decay settings require lr_decay_steps")
+    else:
+        _count("lr_decay_steps", steps)
+        _finite(end_lr=end_lr)
+        if end_lr < 0:
+            raise ValueError("Decay requires nonnegative end_lr")
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdamConfig:
+    """Optax Adam settings for one role. Linear decay counts updates of that role."""
+
+    b1: float = 0.9
+    b2: float = 0.999
+    eps: float = 1e-8
+    eps_root: float = 0.0
+    end_lr: float | None = None
+    lr_decay_steps: int | None = None
+    lr_decay_begin: int = 0
+
+    def __post_init__(self) -> None:
+        _finite(b1=self.b1, b2=self.b2, eps=self.eps, eps_root=self.eps_root)
+        if not (0 <= self.b1 < 1 and 0 <= self.b2 < 1 and self.eps > 0 and self.eps_root >= 0):
+            raise ValueError("Adam requires b1,b2 in [0,1), eps > 0 and eps_root >= 0")
+        _validate_decay(self.end_lr, self.lr_decay_steps, self.lr_decay_begin)
+
+    def _build(self, lr: float, *, legacy: "OffPolicyDiffusionConfig | None" = None) -> optax.GradientTransformation:
+        schedule = legacy if legacy is not None and legacy.lr_decay_steps is not None else self
+        if schedule.lr_decay_steps is not None:
+            lr = optax.linear_schedule(lr, schedule.end_lr, schedule.lr_decay_steps, schedule.lr_decay_begin)
+        return optax.adam(lr, b1=self.b1, b2=self.b2, eps=self.eps, eps_root=self.eps_root)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _AgentConfig:
+    actor_optimizer: AdamConfig = AdamConfig()
+    critic_optimizer: AdamConfig = AdamConfig()
+    action_bounds: ActionBounds | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.actor_optimizer, AdamConfig) or not isinstance(self.critic_optimizer, AdamConfig):
+            raise TypeError("actor_optimizer and critic_optimizer require AdamConfig")
+        if (isinstance(self.diffusion, OffPolicyDiffusionConfig) and self.diffusion.lr_decay_steps is not None
+                and self.actor_optimizer.lr_decay_steps is not None):
+            raise ValueError("Specify actor decay only once")
+        if self.action_bounds is not None:
+            if not isinstance(self.action_bounds, ActionBounds):
+                raise TypeError("action_bounds requires ActionBounds")
+            if (self.diffusion.x_min, self.diffusion.x_max) != (-1, 1):
+                raise ValueError("Action normalization requires [-1,1] coordinates")
 
 
 @dataclass(frozen=True)
@@ -93,17 +152,9 @@ class OffPolicyDiffusionConfig(_DiffusionConfig):
     def __post_init__(self) -> None:
         super().__post_init__()
         _finite(lr=self.lr)
-        _count("lr_decay_begin", self.lr_decay_begin, minimum=0)
         if self.lr <= 0:
             raise ValueError("lr must be positive")
-        if self.lr_decay_steps is None:
-            if self.end_lr is not None or self.lr_decay_begin:
-                raise ValueError("Decay settings require lr_decay_steps")
-        else:
-            _count("lr_decay_steps", self.lr_decay_steps)
-            _finite(end_lr=self.end_lr)
-            if self.end_lr < 0:
-                raise ValueError("Decay requires nonnegative end_lr")
+        _validate_decay(self.end_lr, self.lr_decay_steps, self.lr_decay_begin)
 
 
 @dataclass(frozen=True)
@@ -112,7 +163,7 @@ class DPMDDiffusionConfig(OffPolicyDiffusionConfig):
 
 
 @dataclass(frozen=True)
-class DPMDConfig:
+class DPMDConfig(_AgentConfig):
     """Twin Q critics, reference particles and best-of-num_samples evaluation."""
 
     critic_hidden_dims: tuple[int, ...] | None
@@ -121,6 +172,7 @@ class DPMDConfig:
     critic_head: NetworkSpec | None = field(default=None, kw_only=True)
     critic_lr: float
     temp_lr: float
+    temp_optimizer: AdamConfig = field(default=AdamConfig(), kw_only=True)
     discount: float
     num_samples: int
     num_particles: int
@@ -134,6 +186,9 @@ class DPMDConfig:
         _select(self.critic_backbone, self.critic_hidden_dims, self.critic_activation, "critic backbone")
         if not isinstance(self.diffusion, DPMDDiffusionConfig):
             raise TypeError("DPMD requires DPMDDiffusionConfig")
+        super().__post_init__()
+        if not isinstance(self.temp_optimizer, AdamConfig):
+            raise TypeError("temp_optimizer requires AdamConfig")
         _count("num_samples", self.num_samples)
         _count("num_particles", self.num_particles)
         _count("old_policy_update_interval", self.old_policy_update_interval)
@@ -170,7 +225,7 @@ class DPPODiffusionConfig(_DiffusionConfig):
 
 
 @dataclass(frozen=True)
-class DPPOConfig:
+class DPPOConfig(_AgentConfig):
     """Reverse-chain policy optimization with a scalar value and constant clipping."""
 
     critic_hidden_dims: tuple[int, ...] | None
@@ -195,6 +250,7 @@ class DPPOConfig:
         _select(self.critic_backbone, self.critic_hidden_dims, self.critic_activation, "critic backbone")
         if not isinstance(self.diffusion, DPPODiffusionConfig):
             raise TypeError("DPPO requires DPPODiffusionConfig")
+        super().__post_init__()
         _count("num_epochs", self.num_epochs)
         _count("num_minibatches", self.num_minibatches)
         if not isinstance(self.normalize_advantage, bool) or not isinstance(self.use_clipped_value_loss, bool):
@@ -213,7 +269,7 @@ class DPPOConfig:
 
 
 @dataclass(frozen=True, kw_only=True)
-class _OffPolicyConfig:
+class _OffPolicyConfig(_AgentConfig):
     critic_hidden_dims: tuple[int, ...] | None
     critic_activation: str | None
     critic_lr: float
@@ -226,6 +282,7 @@ class _OffPolicyConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.diffusion, OffPolicyDiffusionConfig):
             raise TypeError("Expected OffPolicyDiffusionConfig")
+        super().__post_init__()
         _select(self.critic_backbone, self.critic_hidden_dims, self.critic_activation, "critic backbone")
         _finite(critic_lr=self.critic_lr, discount=self.discount, ema=self.ema)
         if self.critic_lr <= 0 or not (0 <= self.discount <= 1 and 0 <= self.ema <= 1):
@@ -318,6 +375,7 @@ class DACERConfig(_OffPolicyConfig):
     """Gaussian twin critics and periodic Gaussian-mixture entropy regulation."""
 
     alpha_lr: float
+    alpha_optimizer: AdamConfig = AdamConfig()
     entropy_num_samples: int
     update_actor_every: int
     update_alpha_every: int
@@ -332,6 +390,8 @@ class DACERConfig(_OffPolicyConfig):
     def __post_init__(self) -> None:
         super().__post_init__()
         _count("critic_ensemble_size", self.critic_ensemble_size)
+        if not isinstance(self.alpha_optimizer, AdamConfig):
+            raise TypeError("alpha_optimizer requires AdamConfig")
         if self.critic_ensemble_size != 2:
             raise ValueError("DACER requires two Gaussian critics")
         _count("entropy_components", self.entropy_components)

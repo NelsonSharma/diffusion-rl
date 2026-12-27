@@ -1,6 +1,8 @@
 """Experimental continuous diffusion agents. See UPSTREAM.md for provenance."""
 
+from .actions import ActionBounds
 from .config import (
+    AdamConfig,
     DACERConfig, DPMDConfig, DPMDDiffusionConfig, DPPOConfig, DPPODiffusionConfig,
     IDEMConfig, OffPolicyDiffusionConfig, QSMConfig, QVPOConfig, SDACConfig,
 )
@@ -14,6 +16,8 @@ from .sdac import SDACAgent
 from .types import Batch, RolloutBatch
 
 __all__ = [
+    "ActionBounds",
+    "AdamConfig",
     "Batch",
     "DACERAgent",
     "DACERConfig",

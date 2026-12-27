@@ -2,6 +2,8 @@
 
 """Shared host-side initialization and input checks."""
 
+from numbers import Integral
+
 import jax
 import jax.numpy as jnp
 
@@ -21,6 +23,10 @@ class BaseAgent:
     def __init__(self, obs_dim: int, act_dim: int, cfg: DPMDConfig | DPPOConfig | _OffPolicyConfig, seed: int) -> None:
         _count("obs_dim", obs_dim)
         _count("act_dim", act_dim)
+        if isinstance(seed, bool) or not isinstance(seed, Integral):
+            raise ValueError("seed must be an integer")
+        if cfg.action_bounds is not None and len(cfg.action_bounds.low) != act_dim:
+            raise ValueError("Action bounds must match act_dim")
         self.obs_dim = obs_dim
         self.act_dim = act_dim
         self.cfg = cfg
@@ -34,6 +40,11 @@ class BaseAgent:
 
 class OffPolicyAgent(BaseAgent):
     capabilities = Capabilities(Batch, "twin_scalar_q")
+
+    def _check_sample(self, obs: jax.Array, deterministic: bool) -> None:
+        if not isinstance(deterministic, bool):
+            raise TypeError("deterministic must be a static bool")
+        self._check_obs(obs)
 
     def validate_batch(self, batch: Batch) -> None:
         """Check the off-policy transition batch on the host without changing learner state."""

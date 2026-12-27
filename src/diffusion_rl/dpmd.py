@@ -5,7 +5,6 @@ from typing import Tuple
 
 import jax
 import jax.numpy as jnp
-import optax
 
 from ._base import OffPolicyAgent
 from ._off_policy import jit_sample_actions
@@ -158,23 +157,13 @@ class DPMDAgent(OffPolicyAgent):
         self.rng, actor_rng, critic_rng, temp_rng = jax.random.split(self.rng, 4)
 
         backbone_def = _actor(cfg.diffusion, act_dim)
-        if cfg.diffusion.lr_decay_steps is not None:
-            actor_lr = optax.linear_schedule(
-                init_value=cfg.diffusion.lr,
-                end_value=cfg.diffusion.end_lr,
-                transition_steps=cfg.diffusion.lr_decay_steps,
-                transition_begin=cfg.diffusion.lr_decay_begin,
-            )
-        else:
-            actor_lr = cfg.diffusion.lr
-
         self.actor = ContinuousDDPM.create(
             network=backbone_def,
             rng=actor_rng,
             inputs=(jnp.ones((1, self.act_dim)), jnp.zeros((1, 1)), jnp.ones((1, self.obs_dim)), ),
             x_dim=self.act_dim,
             config=cfg.diffusion,
-            optimizer=optax.adam(learning_rate=actor_lr),
+            optimizer=cfg.actor_optimizer._build(cfg.diffusion.lr, legacy=cfg.diffusion),
         )
         self.actor_target = ContinuousDDPM.create(
             network=backbone_def,
@@ -187,7 +176,7 @@ class DPMDAgent(OffPolicyAgent):
             PositiveTunableCoefficient(init_value=1.0),
             rng=temp_rng,
             inputs=(),
-            optimizer=optax.adam(learning_rate=cfg.temp_lr),
+            optimizer=cfg.temp_optimizer._build(cfg.temp_lr),
         )
 
         critic_def = Ensemblize(base=_critic(cfg), ensemble_size=2)
@@ -195,7 +184,7 @@ class DPMDAgent(OffPolicyAgent):
             critic_def,
             critic_rng,
             inputs=(jnp.ones((1, self.obs_dim)), jnp.ones((1, self.act_dim))),
-            optimizer=optax.adam(learning_rate=cfg.critic_lr),
+            optimizer=cfg.critic_optimizer._build(cfg.critic_lr),
         )
         self.critic_target = Model.create(
             critic_def,
@@ -242,7 +231,7 @@ class DPMDAgent(OffPolicyAgent):
         deterministic=True selects the best of cfg.num_samples stochastic draws.
         False returns one stochastic draw. The metadata dictionary is empty.
         """
-        self._check_obs(obs)
+        self._check_sample(obs, deterministic)
         num_samples = self.cfg.num_samples if deterministic else 1
         self.rng, action = jit_sample_actions(
             self.rng,

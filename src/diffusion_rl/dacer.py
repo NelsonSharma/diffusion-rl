@@ -5,7 +5,6 @@ from importlib.util import find_spec
 
 import jax
 import jax.numpy as jnp
-import optax
 
 from ._diffusion import ContinuousDDPM
 from ._model import Model, ema_update
@@ -240,7 +239,7 @@ class DACERAgent(OnlineAgent):
         self._init_models(actor_rng, critic_rng, gaussian=True, ensemble_size=cfg.critic_ensemble_size)
         self.log_alpha = Model.create(
             TunableCoefficient(init_value=jnp.log(cfg.initial_alpha)), alpha_rng, (),
-            optimizer=optax.adam(learning_rate=cfg.alpha_lr),
+            optimizer=cfg.alpha_optimizer._build(cfg.alpha_lr),
         )
         self.running_mean_q_std = jnp.array(1.0, dtype=jnp.float32)
         self.target_entropy = -0.9 * act_dim if cfg.target_entropy is None else cfg.target_entropy
@@ -286,7 +285,7 @@ class DACERAgent(OnlineAgent):
         deterministic: bool = True,
     ) -> tuple[jnp.ndarray, Metric]:
         """Draw clipped [B,A] from float32 [B,O], advancing RNG. False adds exploration."""
-        self._check_obs(obs)
+        self._check_sample(obs, deterministic)
         self.rng, action = jit_sample_actions(
             self.rng,
             self.actor,

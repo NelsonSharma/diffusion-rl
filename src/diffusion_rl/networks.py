@@ -113,6 +113,10 @@ def _module(spec: NetworkSpec, role: str, output_dim: int = 0) -> nn.Module:
         spec = spec()
     if not isinstance(spec, nn.Module):
         raise TypeError(f"{role} must be a Linen module or a factory returning one")
+    try:
+        hash(spec)
+    except TypeError as exc:
+        raise TypeError(f"{role} requires hashable static Linen module settings for JIT") from exc
     return spec
 
 

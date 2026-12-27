@@ -16,7 +16,7 @@ from diffusion_rl.networks import Network
 assert Network('mlp', (4,), 'relu').build(2).output_dim == 2
 
 assert set(diffusion_rl.__all__) == {
-    "Batch", "RolloutBatch", "DPMDAgent", "DPPOAgent",
+    "ActionBounds", "AdamConfig", "Batch", "RolloutBatch", "DPMDAgent", "DPPOAgent",
     "DPMDConfig", "DPMDDiffusionConfig", "DPPOConfig", "DPPODiffusionConfig",
     "OffPolicyDiffusionConfig", "DACERAgent", "DACERConfig", "QVPOAgent", "QVPOConfig",
     "QSMAgent", "QSMConfig", "SDACAgent", "SDACConfig", "IDEMAgent", "IDEMConfig",
