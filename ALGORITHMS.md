@@ -110,6 +110,50 @@ FlowRL adapts [Iterated Denoising Energy Matching](https://arxiv.org/abs/2402.06
 - DIME ([ICML 2025](https://proceedings.mlr.press/v267/celik25a.html), [repo](https://github.com/ALRhub/DIME)): diffusion maximum-entropy RL. Distinct from iDEM.
 Neither is present as a standalone agent in the inspected pinned FlowRL tree. Do not add until separately agreed; do not introduce specialized actor acceleration, flow-only policies or unrelated planning methods.
 
+## Phase 7 derivation for decoded DPPO
+
+**Question.** Can we keep the continuous DPPO learning law when the caller executes a category? Consider a single fixed deterministic map g from a finite-dimensional real vector to one category. The caller must associate the reward, next observation and boundary flags with the actual execution of g. Assume a fixed category ordering and parameter-independent task dynamics and decoding.
+
+### Latent policy and reward
+
+At observation s write the reverse chain in generation order as C = (x_K, …, x_0), z = x_0 and a = g(z). Its density and the probability of executing category j are
+
+```text
+pθ(C | s) = φ(x_K) ∏_{i=K,…,1} qθ,i(x_{i−1} | x_i,s)
+πθ(j | s) = ∫ 1{g(x_0)=j} pθ(C | s) dC.
+```
+
+Here φ is the parameter-independent standard normal. The induced transition and reward kernel at C is the task kernel at g(x_0). Integrating over C therefore gives the same distribution of rewards and next observations as drawing from πθ. Under the usual differentiability and integrability conditions, for fixed integrable reward f(s,a) the likelihood-ratio identity gives
+
+```text
+∇θ E[f(s,g(x_0)) | s] = E[f(s,g(x_0)) ∑ᵢ ∇θ log qθ,i(x_{i−1} | x_i,s) | s].
+```
+
+The derivative acts on the density at fixed recorded samples. No derivative of g is needed. The same factorization applies to trajectories, with the task kernel contributing no policy score. A state-only baseline has zero expected score contribution. Timeouts and terminations keep the existing GAE rules. These facts justify a latent policy with a scalar state value. They do not make finite-sample GAE or PPO clipping unbiased.
+
+### Exact transitions and the DPPO surrogate
+
+Require [matched Gaussian transitions](#continuous-diffusion-and-dppo). At every step including the last, use the same clean-estimate clipping, mean μ and positive standard deviation σ in sampling and scoring. For D latent coordinates the conditional log density is `−D log(σ√(2π)) − ||x_{i−1}−μ||²/(2σ²)`. Clipping the clean estimate changes μ. Clamping the resulting draw would introduce boundary mass. The default FlowRL mode has a deterministic last step and approximate scores, so it fails this gate.
+
+For each recorded transition keep the behavior log density ℓ_old frozen. The DPPO ratio is `ρ_i = exp(ℓ_new,i − ℓ_old,i)`. The full chain likelihood ratio is their product. DPPO still clips **each** ratio in its surrogate with the existing denoising discount, advantages and value loss. A category probability ratio, when defined, is a conditional expectation of the full chain ratio over the corresponding behavior region. Neither a single ratio nor the diagnostic mean log score gives this quantity. This adaptation preserves the matched continuous DPPO surrogate. It does not implement categorical PPO, category entropy or an exact marginal-likelihood objective.
+
+### Decoder cases
+
+- **Unordered categories.** For N ≥ 2 use D=N and the index of the largest coordinate. Use the lowest index on ties. For two independent coordinates with conditional means μ₀ and μ₁ and common final σ, the probability of index 1 given the previous latent is Φ((μ₁−μ₀)/(√2 σ)). It depends on a difference of Gaussian draws, with no softmax assumption.
+- **Ordinal categories only.** Use D=1 and N−1 fixed strictly increasing finite thresholds. Count thresholds less than or equal to z. Intervals are left-closed at each cut and the first and last extend to infinity. Conditional bin mass is the difference of the Gaussian CDF at its two boundaries. The caller must establish a meaningful order and choose the cuts. There is no task-independent ordering of nominal labels.
+- Both rules are total on finite inputs. Under positive Gaussian variance, ties and exact boundaries have probability zero in real arithmetic. Define the tie rules explicitly for float32. Extreme thresholds, small floors or large shifts can still cause poor exploration, roundoff or unstable importance ratios. No grouped actions, learned decoder, clipping of the sampled endpoint or hidden affine conversion.
+
+### Why the other agents remain continuous
+
+For a fixed decoder, the true latent action value is Q(s,g(z)). Within each category region it is constant, with possible jumps at boundaries. A learned smooth critic need not respect those regions. A discrete extension would have to justify its treatment of all latent representatives of a category.
+
+- **DPMD.** In an ideal exponential tilt of a reference density by Q(s,g(z)), integrating over a region multiplies its reference mass by the same exponential factor. That argument alone does not validate the pinned twin critics, noisy reference particles, finite-particle reweighting or temperature update. Particle-weight entropy can count several representatives of one category. A general latent KL also contains a within-category conditional KL. Matching the category tilt alone leaves those terms undetermined.
+- **QVPO.** Selecting a best latent and fitting its advantage-weighted epsilon loss distinguishes representatives of one category. A rule for critic invariance and tied winners would need justification. The uniform [0,1) augmentation pushes forward according to region volumes. Symmetric argmax regions can have equal mass, while ordinal bins can have unequal or even zero mass under this proposal. Equal masses still do not turn continuous denoising regularization into discrete entropy. Disabling augmentation alone leaves the critic and selection issues.
+- **DACER, QSM and iDEM.** The true decoded Q has zero action gradient almost everywhere and generally lacks one at category boundaries. The pathwise or score-matching updates would require new gradient assumptions. DACER's Gaussian-mixture entropy also has no category-entropy interpretation.
+- **SDAC.** Truncated continuous reverse proposals weight regions by their base measure as well as Q. The resulting energy weights and temperature have no general equivalence to a discrete maximum-entropy update.
+
+These are limits of the present derivation. Further adaptations require separate research and owner review. No straight-through or relaxed gradients, new critics or discrete diffusion are justified here.
+
 ## Discrete actions: final policy (overrides earlier broad suggestions)
 
 The actor always uses real-valued continuous diffusion. Native discrete action support or a discrete codec was not found in the audited FlowRL source. A general codec is NOT sufficient evidence of support. Initial release may legitimately support continuous actions only for every method. Only implement a discrete adaptation if existing mathematical objectives and probability semantics remain valid without significant new research conventions. Explicit supported capabilities per algorithm, default deny for unvalidated action types. No forced support; no discrete diffusion.
