@@ -1,11 +1,11 @@
-"""Explicit continuous action conversion at the caller boundary."""
+"""Explicit action conversion at the caller boundary."""
 
 from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
 
-from ._validation import _finite
+from ._validation import _count, _finite
 
 
 @dataclass(frozen=True)
@@ -62,3 +62,66 @@ class ActionBounds:
         z = self._checked(action, -1., 1., clip)
         weight = (z + 1) * .5
         return jnp.where(z <= 0, lo + weight * (hi - lo), hi - (1 - weight) * (hi - lo))
+
+
+def _check_latent(z: jax.Array, width: int) -> None:
+    if z.ndim < 1 or z.shape[-1] != width:
+        raise ValueError(f"Expected latent width {width}")
+    if z.dtype != jnp.float32:
+        raise TypeError("Expected float32 latent actions")
+    if not jnp.all(jnp.isfinite(z)):
+        raise ValueError("Latent actions must be finite")
+
+
+@dataclass(frozen=True)
+class ArgmaxDecoder:
+    """Fixed unordered categories, one continuous DPPO coordinate per category."""
+
+    num_categories: int
+
+    def __post_init__(self) -> None:
+        _count("num_categories", self.num_categories, minimum=2)
+
+    @property
+    def latent_dim(self) -> int:
+        """Required width of the continuous endpoint."""
+        return self.num_categories
+
+    def decode(self, z: jax.Array) -> jax.Array:
+        """Host map from finite float32 [...,N] to int32 [...,1]. First maximum wins."""
+        _check_latent(z, self.latent_dim)
+        return jnp.argmax(z, axis=-1, keepdims=True).astype(jnp.int32)
+
+
+@dataclass(frozen=True)
+class OrdinalBins:
+    """Ordered categories only. Supply one fixed cut between consecutive ranks."""
+
+    thresholds: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.thresholds, tuple) or not self.thresholds:
+            raise ValueError("thresholds must be a nonempty tuple")
+        for cut in self.thresholds:
+            _finite(threshold=cut)
+            if abs(cut) > float(jnp.finfo(jnp.float32).max):
+                raise ValueError("thresholds must fit float32")
+        cuts = jnp.asarray(self.thresholds, dtype=jnp.float32)
+        if not jnp.all(cuts[1:] > cuts[:-1]):
+            raise ValueError("thresholds must increase strictly in float32")
+
+    @property
+    def latent_dim(self) -> int:
+        """Ordinal decoding requires a scalar continuous endpoint."""
+        return 1
+
+    @property
+    def num_categories(self) -> int:
+        """Number of ranks including the two unbounded outer intervals."""
+        return len(self.thresholds) + 1
+
+    def decode(self, z: jax.Array) -> jax.Array:
+        """Host map from finite float32 [...,1] to int32 [...,1]. Equality enters the higher bin."""
+        _check_latent(z, self.latent_dim)
+        cuts = jnp.asarray(self.thresholds, dtype=jnp.float32)
+        return jnp.searchsorted(cuts, z, side="right").astype(jnp.int32)

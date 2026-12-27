@@ -10,9 +10,9 @@ import jax
 import jax.numpy as jnp
 from flax import serialization
 
-from .actions import ActionBounds
+from .actions import ActionBounds, ArgmaxDecoder, OrdinalBins
 from .config import (
-    AdamConfig, DACERConfig, DPMDConfig, DPMDDiffusionConfig, DPPOConfig, DPPODiffusionConfig,
+    AdamConfig, DACERConfig, DecodedDPPOConfig, DPMDConfig, DPMDDiffusionConfig, DPPOConfig, DPPODiffusionConfig,
     IDEMConfig, OffPolicyDiffusionConfig, QSMConfig, QVPOConfig, SDACConfig,
 )
 from .networks import Network, Transformer, UNet1D
@@ -21,6 +21,7 @@ _SCHEMA = 1
 _FLOWRL = "bae22f4cad3f9ce0a220aceb877b0e979de89808"
 _TYPES = {cls.__name__: cls for cls in (
     ActionBounds, AdamConfig, Network, Transformer, UNet1D,
+    ArgmaxDecoder, OrdinalBins, DecodedDPPOConfig,
     DPMDDiffusionConfig, DPPODiffusionConfig, OffPolicyDiffusionConfig,
     DACERConfig, DPMDConfig, DPPOConfig, IDEMConfig, QSMConfig, QVPOConfig, SDACConfig,
 )}

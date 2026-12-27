@@ -17,6 +17,7 @@ assert Network('mlp', (4,), 'relu').build(2).output_dim == 2
 
 assert set(diffusion_rl.__all__) == {
     "ActionBounds", "AdamConfig", "Batch", "RolloutBatch", "DPMDAgent", "DPPOAgent",
+    "ArgmaxDecoder", "OrdinalBins", "DecodedDPPOAgent", "DecodedDPPOConfig",
     "DPMDConfig", "DPMDDiffusionConfig", "DPPOConfig", "DPPODiffusionConfig",
     "OffPolicyDiffusionConfig", "DACERAgent", "DACERConfig", "QVPOAgent", "QVPOConfig",
     "QSMAgent", "QSMConfig", "SDACAgent", "SDACConfig", "IDEMAgent", "IDEMConfig",

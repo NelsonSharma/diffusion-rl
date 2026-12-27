@@ -5,9 +5,10 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
+import jax.numpy as jnp
 import optax
 
-from .actions import ActionBounds
+from .actions import ActionBounds, ArgmaxDecoder, OrdinalBins
 from ._validation import _count, _finite
 from .networks import ModuleSpec, Network, NetworkSpec, PredictorSpec, Transformer, UNet1D, _select
 
@@ -266,6 +267,25 @@ class DPPOConfig(_AgentConfig):
             _finite(max_grad_norm=self.max_grad_norm)
             if self.max_grad_norm <= 0:
                 raise ValueError("max_grad_norm must be positive or None")
+
+
+@dataclass(frozen=True, kw_only=True)
+class DecodedDPPOConfig(DPPOConfig):
+    """Matched continuous DPPO with one fixed deterministic execution map."""
+
+    decoder: ArgmaxDecoder | OrdinalBins
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if type(self.decoder) not in (ArgmaxDecoder, OrdinalBins):
+            raise TypeError("Decoded DPPO requires ArgmaxDecoder or OrdinalBins")
+        if self.diffusion.transition_mode != "matched_gaussian":
+            raise ValueError("Decoded DPPO requires matched_gaussian transitions")
+        limits = jnp.finfo(jnp.float32)
+        if not float(limits.tiny) <= self.diffusion.min_logprob_denoising_std <= float(limits.max):
+            raise ValueError("Decoded DPPO requires a positive normal float32 noise floor")
+        if self.action_bounds is not None:
+            raise ValueError("Decoded DPPO cannot combine a decoder with action_bounds")
 
 
 @dataclass(frozen=True, kw_only=True)

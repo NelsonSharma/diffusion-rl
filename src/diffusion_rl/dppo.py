@@ -15,7 +15,7 @@ from ._functional import (
     normalize_advantages,
 )
 from ._model import Model
-from .config import DPPOConfig
+from .config import DecodedDPPOConfig, DPPOConfig
 from .networks import _actor, _critic
 from .types import Capabilities, Metric, PRNGKey, RolloutBatch
 
@@ -206,6 +206,8 @@ class DPPOAgent(BaseAgent):
     def __init__(self, obs_dim: int, act_dim: int, cfg: DPPOConfig, seed: int) -> None:
         if not isinstance(cfg, DPPOConfig):
             raise TypeError("DPPOAgent requires DPPOConfig")
+        if isinstance(cfg, DecodedDPPOConfig) and self.capabilities.action_type != "discrete":
+            raise TypeError("Use DecodedDPPOAgent with DecodedDPPOConfig")
         super().__init__(obs_dim, act_dim, cfg, seed)
         self.rng, actor_rng, critic_rng = jax.random.split(self.rng, 3)
 
@@ -322,3 +324,45 @@ class DPPOAgent(BaseAgent):
             "policy_step": jnp.full(shape, self.actor.state.step, dtype=jnp.int32),
             "matched_gaussian": jnp.full(shape, self.actor.sampling_std_floor is not None),
         }
+
+
+class DecodedDPPOAgent(DPPOAgent):
+    """Continuous matched DPPO with a fixed decoder for one executed category.
+
+    act_dim is the latent width. Only the host collection and validation
+    boundary changes. Training uses the original continuous chain and value.
+    """
+
+    name = "DecodedDPPOAgent"
+    capabilities = Capabilities(
+        RolloutBatch, "scalar_v", DPPOAgent.capabilities.required_extras + ("executed_actions",),
+        action_type="discrete",
+    )
+
+    def __init__(self, obs_dim: int, act_dim: int, cfg: DecodedDPPOConfig, seed: int) -> None:
+        if not isinstance(cfg, DecodedDPPOConfig):
+            raise TypeError("DecodedDPPOAgent requires DecodedDPPOConfig")
+        if act_dim != cfg.decoder.latent_dim:
+            raise ValueError("act_dim must match the decoder's latent width")
+        super().__init__(obs_dim, act_dim, cfg, seed)
+
+    def sample_actions(self, obs: jax.Array) -> tuple[jax.Array, Metric]:
+        """Draw a float32 latent [B,D] and return DPPO metadata for float32 obs [B,O].
+
+        Execute extras["executed_actions"] (int32 [B,1]). Store the first
+        result in RolloutBatch.actions and stack all metadata over time.
+        Decoding consumes no additional RNG.
+        """
+        latent, extras = super().sample_actions(obs)
+        extras["executed_actions"] = self.cfg.decoder.decode(latent)
+        return latent, extras
+
+    def validate_batch(self, rollout: RolloutBatch) -> None:
+        """Check the behavior chain and the int32 [T,B,1] execution record before updating."""
+        super().validate_batch(rollout)
+        executed = rollout.extras["executed_actions"]
+        check_array("executed_actions", executed, rollout.rewards.shape, jnp.int32)
+        if not jnp.all(jnp.isfinite(rollout.extras["action_chains"])):
+            raise ValueError("Decoded DPPO requires finite latent chains")
+        if not jnp.array_equal(executed, self.cfg.decoder.decode(rollout.actions)):
+            raise ValueError("executed_actions must match the decoded latent endpoints")

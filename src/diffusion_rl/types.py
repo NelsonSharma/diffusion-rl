@@ -49,6 +49,9 @@ class RolloutBatch:
     sampling metadata from a single behavior policy in extras, including
     action_chains [T,B,K+1,A], behavior_scores [T,B,K], policy_step and
     matched_gaussian [T,B,1]. The diagnostic log_prob is optional.
+    For DecodedDPPOAgent, actions still contains the latent endpoint.
+    Also record executed_actions in extras as int32 [T,B,1] and supply
+    the rewards and transitions of those executed categories.
     """
 
     obs: jnp.ndarray          # (T, B, obs_dim)
