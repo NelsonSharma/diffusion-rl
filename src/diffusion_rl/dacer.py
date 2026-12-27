@@ -15,11 +15,8 @@ from .types import Batch, Capabilities, Metric, Param, PRNGKey
 
 
 def _select_target(means: jax.Array, samples: jax.Array) -> tuple[jax.Array, jax.Array]:
-    """Reproduce the pin's batch-dependent sample selection. See ALGORITHMS.md."""
-    minimum = means.min(axis=0)
-    # JAX clamps index 1 to row zero for B=1 in the pin (so the second draw wins).
-    row = min(1, minimum.shape[0] - 1)
-    return minimum, jnp.where(minimum[0] < minimum[row], samples[0], samples[1])
+    """Pair each transition's lower mean with its critic's draw. Ties use critic two."""
+    return means.min(axis=0), jnp.where(means[0] < means[1], samples[0], samples[1])
 
 
 def _estimate_entropy(actions, *, components: int, seed: int):

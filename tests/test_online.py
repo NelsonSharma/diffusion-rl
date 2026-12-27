@@ -1,5 +1,6 @@
 """Small CPU replays of the audited FlowRL source. See UPSTREAM.md."""
 
+from copy import copy
 from dataclasses import replace
 
 import flax.linen as nn
@@ -9,7 +10,7 @@ import numpy as np
 import pytest
 
 from diffusion_rl import (
-    DACERAgent, DACERConfig, IDEMAgent, IDEMConfig,
+    DACERAgent, DACERConfig, DPMDAgent, IDEMAgent, IDEMConfig,
     QSMAgent, QSMConfig, QVPOAgent, QVPOConfig, SDACAgent, SDACConfig,
 )
 from diffusion_rl._off_policy import reverse_samples
@@ -29,7 +30,8 @@ def check_ema(new, old, target, rate):
     (IDEMAgent, IDEMConfig, [3.5848095, 9.645294], [.81242305, .91385007]),
     (SDACAgent, SDACConfig, [.29905492, .19202986], [.61369592, 1.312837]),
     (QVPOAgent, QVPOConfig, [.07437949, .08185711], [.72280085, 1.0021248]),
-    (DACERAgent, DACERConfig, [.20244089, None], [-1.0320573, 1.5238619]),
+    # FlowRL with the lower-mean sample selected before reducing the twin axis.
+    (DACERAgent, DACERConfig, [.20244089, None], [-.53093672, 1.52398884]),
 ])
 def test_source_replay(batch, agent_type, cfg_type, actor_losses, critic_losses):
     agent = agent_type(4, 2, config(cfg_type), seed=0)
@@ -93,6 +95,23 @@ def test_advantage_selection_and_single_candidate(batch):
     np.testing.assert_allclose(ranked, single, atol=2e-6)
 
 
+@pytest.mark.parametrize("agent_cls", [DPMDAgent, SDACAgent])
+def test_two_candidates_keep_actor_sensitive_to_q(agent_cls, dpmd_config, batch):
+    cfg = (replace(dpmd_config, num_particles=2) if agent_cls is DPMDAgent
+           else config(SDACConfig, num_reverse_samples=2))
+    agent = agent_cls(4, 2, cfg, seed=0)
+    # Hold particles, noise and actor fixed while zeroing only the online critic.
+    control = copy(agent)
+    critic = agent.critic
+    control.critic = critic.replace(state=critic.state.replace(params=jax.tree.map(jnp.zeros_like, critic.params)))
+    agent.train_step(batch, step=0)
+    control.train_step(batch, step=0)
+    assert any(not np.array_equal(x, y) for x, y in zip(
+        jax.tree.leaves(agent.actor.state.opt_state), jax.tree.leaves(control.actor.state.opt_state),
+        strict=True,
+    ))
+
+
 def test_reverse_bounds_and_noise_sign(batch):
     cfg = config(SDACConfig)
     diff = replace(cfg.diffusion, x_min=-.4, x_max=1.2)
@@ -122,7 +141,8 @@ def test_gaussian_head_and_mixture(batch):
 
 @pytest.mark.parametrize("cls,changes", [
     (QSMConfig, {"temp": 0.}), (QSMConfig, {"exploration_std": -.1}),
-    (IDEMConfig, {"num_reverse_samples": 0}), (SDACConfig, {"critic_ensemble_size": 0}),
+    (IDEMConfig, {"num_reverse_samples": 0}), (SDACConfig, {"num_reverse_samples": 1}),
+    (SDACConfig, {"critic_ensemble_size": 0}),
     (SDACConfig, {"num_samples": 1.5}), (QVPOConfig, {"num_train_samples": 1}),
     (QVPOConfig, {"clip_grad_norm": 0.}), (QVPOConfig, {"reweight": "exp"}),
     (DACERConfig, {"critic_ensemble_size": 3}), (DACERConfig, {"entropy_num_samples": 2}),
@@ -174,17 +194,20 @@ def test_linear_critic_score_targets(agent_cls, cfg_cls, batch):
     np.testing.assert_allclose(metrics["loss/actor_loss"], jnp.mean((predicted - expected)**2), rtol=1e-5)
 
 
-def test_dacer_pinned_target_selection():
-    # The pin compares batch rows after reducing over critics. Record the
-    # discrepancy with the authors, whose samples here would be [10, 21, 12].
+def test_dacer_targets_follow_lower_mean_per_transition():
     means = jnp.array([[[1.], [5.], [3.]], [[4.], [2.], [6.]]])
     samples = jnp.array([[[10.], [11.], [12.]], [[20.], [21.], [22.]]])
     minimum, draw = _select_target(means, samples)
     np.testing.assert_array_equal(minimum[:, 0], [1., 2., 3.])
-    np.testing.assert_array_equal(draw, samples[0])
+    np.testing.assert_array_equal(draw[:, 0], [10., 21., 12.])
+    order = jnp.array([1, 0, 2])
+    shuffled = _select_target(means[:, order], samples[:, order])
+    np.testing.assert_array_equal(shuffled[0], minimum[order])
+    np.testing.assert_array_equal(shuffled[1], draw[order])
     _, singleton = _select_target(means[:, :1], samples[:, :1])
-    np.testing.assert_array_equal(singleton, samples[1, :1])
-
+    np.testing.assert_array_equal(singleton, samples[0, :1])
+    _, ties = _select_target(jnp.ones_like(means), samples)
+    np.testing.assert_array_equal(ties, samples[1])
 
 
 def test_missing_dacer_extra(monkeypatch):
@@ -193,10 +216,14 @@ def test_missing_dacer_extra(monkeypatch):
         DACERAgent(4, 2, config(DACERConfig), 0)
 
 
-def test_qsm_exploration_stream(batch):
-    cfg = config(QSMConfig, num_samples=1, exploration_std=.3)
-    ranked, _ = QSMAgent(4, 2, cfg, 8).sample_actions(batch.obs)
-    agent = QSMAgent(4, 2, cfg, 8)
+@pytest.mark.parametrize("agent_cls,cfg_cls", [(QSMAgent, QSMConfig), (IDEMAgent, IDEMConfig)])
+def test_independent_exploration_stream(batch, agent_cls, cfg_cls):
+    cfg = config(cfg_cls, num_samples=1, exploration_std=.3)
+    reference = agent_cls(4, 2, cfg, 8)
+    ranked, _ = reference.sample_actions(batch.obs)
+    next_key, noise_key = jax.random.split(reference.rng)
+    agent = agent_cls(4, 2, cfg, 8)
     explored, _ = agent.sample_actions(batch.obs, deterministic=False)
-    expected = ranked + cfg.exploration_std * jax.random.normal(agent.rng, ranked.shape)
+    expected = ranked + cfg.exploration_std * jax.random.normal(noise_key, ranked.shape)
+    np.testing.assert_array_equal(agent.rng, next_key)
     np.testing.assert_allclose(explored, expected, atol=2e-6)

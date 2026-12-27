@@ -121,5 +121,6 @@ class QSMAgent(OnlineAgent):
         if count == 1:
             actions = actions[:, 0]
         if not deterministic:
-            actions = actions + self.cfg.exploration_std * jax.random.normal(self.rng, actions.shape)
+            self.rng, noise_key = jax.random.split(self.rng)
+            actions = actions + self.cfg.exploration_std * jax.random.normal(noise_key, actions.shape)
         return actions, {}

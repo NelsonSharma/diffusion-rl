@@ -68,6 +68,9 @@ def test_restart(tmp_path, batch, dpmd_config, dppo_config, agent_type, options)
     equal_agents(original, resumed)
     equal(original.train_step(data, step=11), resumed.train_step(data, step=11))
     equal(original.sample_actions(batch.obs), resumed.sample_actions(batch.obs))
+    if agent_type in (QSMAgent, IDEMAgent, QVPOAgent):
+        equal(original.sample_actions(batch.obs, deterministic=False),
+              resumed.sample_actions(batch.obs, deterministic=False))
     equal_agents(original, resumed)
 
 
