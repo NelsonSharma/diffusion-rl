@@ -156,18 +156,18 @@ These are limits of the present derivation. Further adaptations require separate
 
 ## Discrete actions: final policy (overrides earlier broad suggestions)
 
-The actor always uses real-valued continuous diffusion. Native discrete action support or a discrete codec was not found in the audited FlowRL source. A general codec is NOT sufficient evidence of support. Initial release may legitimately support continuous actions only for every method. Only implement a discrete adaptation if existing mathematical objectives and probability semantics remain valid without significant new research conventions. Explicit supported capabilities per algorithm, default deny for unvalidated action types. No forced support; no discrete diffusion.
+The actor always uses real-valued continuous diffusion. Native discrete action support was absent from the audited FlowRL source. The only supported discrete execution path is the opt-in [decoded DPPO interface](DESIGN.md#decoded-dppo). Its mathematical scope is the [matched latent-chain derivation](#phase-7-derivation-for-decoded-dppo) above. The original continuous agent classes reject discrete capabilities.
 
-Candidate representations if justified: an N-dimensional continuous vector with argmax decoder for unordered N categories; scalar bin quantization ONLY for naturally ordered categories; categorical sampling from logits or embeddings only if the full learning law and data representation are explicitly valid. These are exploratory design options, not committed features. Do not add straight-through gradients, Gumbel-softmax relaxations, smooth invented Q surrogates, or pseudo-marginal likelihood/entropy conventions merely to support discrete action. MultiDiscrete/grouped conversion is optional future work. Never change a published method silently.
+For one category, use argmax over N latent coordinates for unordered labels or scalar bins for naturally ordered ranks. No sampling from logits, learned embeddings, grouped actions, artificial gradients, straight-through estimation, Gumbel relaxation or discrete diffusion. A general action conversion alone cannot establish algorithm compatibility.
 
 For a deterministic decoder g, environment behavior depends on a=g(z) while actor samples z in R^d. The induced latent transition and reward are P(s'|s,g(z)) and r(s,g(z)); exact latent Q equals Q(s,g(z)) and may be piecewise constant/discontinuous. Its derivatives and entropy generally differ from a discrete policy's. Latent differential entropy is not discrete Shannon entropy. Candidate argmax over Q-values in current code is best-of-N continuous sampling, not categorical decoding. A categorical critic output is a value-distribution head, not a categorical action policy.
 
-| Method | Initial supported action scope | Discrete investigation |
+| Method | Supported execution | Reason or restriction |
 |---|---|---|
-| DPPO | Continuous only until verified | Best first candidate: optimize sampled latent reverse-chain probabilities with rewards of decoded actions, no derivative through g. Verify chain likelihood, behavior snapshot, clipping/final variance and action metadata. This is a latent-policy adaptation, not a proven discrete PPO implementation. |
-| DPMD, QVPO | Continuous | Potentially investigate value-weighted sample optimization, but must show correct critic/input/regularization semantics on decoded actions; reject if substantial changes necessary. |
+| DPPO | Continuous by default. One category via `DecodedDPPOAgent` | Requires matched stochastic transitions and the original latent, chain, behavior scores and execution record. |
+| DPMD, QVPO | Continuous | Critic invariance within regions and the meaning of selection and regularization remain unresolved. |
 | DACER | Continuous | Do not force gradient or continuous entropy regulation across discrete decoder. |
 | QSM, iDEM | Continuous | Do not invent action gradients across discontinuous decoder. |
 | SDAC | Continuous | Do not change continuous energy/entropy and reverse-sampling interpretation without new analysis. |
 
-Any approved discrete option must have algorithm-specific derivation, tests, declared constraints, and explicit documentation; preserve original continuous implementation as a distinct unchanged configuration. Record latent z, executed a, reward, next observation, and per-method data as appropriate. Neither replay nor PPO may substitute integer action for original continuous sample/chain. Do not expose discrete configuration until verified. This is a later milestone, not a gate for initial continuous release.
+Each new action option requires a separate algorithm-specific derivation, tests, explicit capabilities and documented limits. Preserve the original continuous configuration. Save the sampled latent and executed action separately with the associated outcomes. See [Phase 7 tests](tests/test_decoded_dppo.py).

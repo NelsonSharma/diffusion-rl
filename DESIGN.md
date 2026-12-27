@@ -2,7 +2,7 @@
 
 ## Current interface
 
-The [public imports](src/diffusion_rl/__init__.py) include seven agents. All support the Phase 3 [network specifications](src/diffusion_rl/networks.py), role injection and explicit capability checks. Sections 1–8 include longer-term design goals.
+The [public imports](src/diffusion_rl/__init__.py) include seven continuous-action algorithms and an opt-in [decoded DPPO interface](#decoded-dppo). All support the Phase 3 [network specifications](src/diffusion_rl/networks.py), role injection and explicit capability checks. Sections 1–8 include longer-term design goals.
 
 - Construct `DPMDAgent(obs_dim, act_dim, cfg, seed)` or `DPPOAgent(obs_dim, act_dim, cfg, seed)` with positive vector dimensions, the corresponding frozen config and an integer seed. Use the matching diffusion config. Call `AgentClass.capabilities.check(...)` to check a requested space or model before construction. Both classes require vector observations, continuous actions, epsilon prediction and DDPM. The critic is `twin_scalar_q` for DPMD or `scalar_v` for DPPO. `capabilities.batch_type` and `required_extras` describe data requirements.
 - Pass float32 observations `[B,O]` to `sample_actions`. It advances the agent RNG and returns a continuous float32 action `[B,A]` plus metadata. DPMD takes `deterministic=False` for a single draw. Its default ranks stochastic candidates. DPPO draws one chain per observation. `clip_sampler` clips the estimated clean action to `[x_min,x_max]` inside each step. DPMD and DPPO have no final clamp or rescaling.
@@ -129,6 +129,26 @@ K is the number of denoising steps. A single sampling call returns the shapes be
 
 Phase 1 chain-only batches must be recollected. Host checks reject missing fields, stale or mixed steps, mode mismatches, nonfinite scores, nonbinary flags and actions differing from the chain endpoint. These checks synchronize with the device. The caller remains responsible for actor identity. Two learners at the same optimizer step can have different weights. Do not combine learners or modify parameters manually during collection. If an application transforms actions, preserve the original chain and endpoint for DPPO.
 
+### Decoded DPPO
+
+`DecodedDPPOAgent(obs_dim, act_dim, cfg, seed)` adds a deterministic execution map to the matched DPPO sampler. Use `DecodedDPPOConfig` with the same fields as `DPPOConfig` plus a required keyword-only `decoder`. Request the execution capability explicitly with `DecodedDPPOAgent.capabilities.check(action_type="discrete", critic="scalar_v")`. The ordinary agent classes continue to require continuous actions. The scalar V depends only on observations.
+
+| Decoder | Required latent width D | Zero-based execution |
+|---|---|---|
+| `ArgmaxDecoder(num_categories=N)` | N ≥ 2 | Index of the largest coordinate. The smallest index wins a tie. |
+| `OrdinalBins(thresholds=(-.5, .5))` | 1 | Number of cuts ≤ the sample. Use only for ordered ranks. The outer intervals are unbounded. |
+
+Set `act_dim=decoder.latent_dim`. `decoder.num_categories` counts the possible labels. Ordinal thresholds must form a nonempty tuple of finite values strictly increasing after float32 conversion. The caller defines and preserves the category ordering. Both host-side `decode(z)` methods require finite float32 [...,D] and return int32 [...,1]. Keep the decoder and policy fixed throughout collection. Custom, stochastic, grouped, masked and hybrid decoding are unsupported.
+
+Use `transition_mode="matched_gaussian"` and a positive normal float32 standard deviation floor. Keep `action_bounds=None`. The optional `clip_sampler` still applies only to the clean estimate. The decoder sees the entire unmodified endpoint. Host sampling, validation and training stay outside JIT. Model and optimizer settings retain the continuous DPPO restrictions.
+
+1. Call `latent, extras = agent.sample_actions(obs)` once per step. Sampling consumes exactly the continuous actor's RNG stream. Decoding uses no random draw. Execute the category in `extras["executed_actions"]` of shape [B,1].
+2. Stack the float32 latent endpoints in `RolloutBatch.actions` [T,B,D]. Stack the original [DPPO metadata](#dppo-rollout-metadata) with A=D, plus int32 `executed_actions` [T,B,1]. Collect rewards, successor observations and both flags from those executions. Preserve the final pre-reset observation for timeouts. Never substitute a category for a latent or infer the latent from a label.
+3. Submit one fresh rollout to `train_step(rollout, step)`. The host checks the usual policy step, mode, frozen-score format and endpoint agreement. It also rejects nonfinite chains and requires exact equality between every execution record and the decoded endpoint. The numerical update consumes the recorded chain, behavior scores and outcomes. It never differentiates through execution.
+4. Use `save_checkpoint` and `DecodedDPPOAgent.load_checkpoint` for learner resume. Schema 1 records the decoder type and settings. The continuous DPPO checkpoint type is separate. Caller-owned rollouts must be saved independently.
+
+The library cannot verify external execution, reward attribution, ordering semantics or actor identity from metadata alone. Two actors at the same step can differ. Discard affected rollouts if a category is remapped or overridden, the decoder changes or the policy changes during collection. See the [mathematical scope](ALGORITHMS.md#phase-7-derivation-for-decoded-dppo).
+
 ## 1. Dependency boundary
 
 Downstream application -> public library -> algorithms/model contracts/diffusion/utility primitives -> JAX ecosystem.
@@ -147,7 +167,7 @@ Working import name: diffusion_rl (owner can rename). Actual folders may differ 
 | diffusion | Continuous noising, schedules, reverse samplers, parameterization, transition probability helpers |
 | networks | MLP, residual MLP, Simba, BroNet, conditional 1D U-Net and transformer, factories and compatible custom modules |
 | models | Role-specific denoiser/conditioner, time embedding, critic/value heads, state/optimizer wrappers |
-| actions | Neutral space specifications, continuous mappings; optional validated discrete codecs (not implemented by default) |
+| actions | Explicit continuous mappings and the two deterministic execution maps for decoded DPPO |
 | config | Typed validated algorithm, diffusion, model, optimizer and action configurations |
 | data | Off-policy and on-policy batch contracts, generic replay and rollout storage, optional normalization |
 | functional | Shared numerical operations, losses, GAE, minibatches, target updates, schedules |
@@ -173,7 +193,7 @@ Off-policy transitions: observations, executed normalized continuous actions in 
 
 On-policy rollouts: ordered time and batch axes, actions, rewards, observations, next observations, terminated, truncated, policy provenance and per-method extras. DPPO requires sampled denoising chains and behavior-policy transition likelihoods or an immutable behavior snapshot permitting recomputation. Preserve collection-time identity, avoid using an already updated actor for old likelihoods. GAE and bootstrap must use correct final observations. Rollout dimensional values can be derived from actual input instead of hardcoding environment count, while static compile settings may still be required.
 
-If discrete compatibility is later approved, return/store original latent continuous sample and actual executable action separately; do not reconstruct latent samples from category indices. See ALGORITHMS.md.
+[Decoded DPPO](#decoded-dppo) stores the original continuous sample and executed category separately. The other algorithms retain continuous action data.
 
 ## 5. Network architecture and role contracts
 

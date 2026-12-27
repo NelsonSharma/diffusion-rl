@@ -55,6 +55,12 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - D32. Partition the action vector into adjacent, equal patches. Preserve every leading axis independently. Require exact divisibility, restore odd spatial lengths against U-Net skips and remove the optional transformer context token before projecting back to A coordinates. This defines a fixed vector model with an ordering assumption.
 - D33. Extend the schema 1 allowlist with the two new spec types. Existing config fields and parameter paths stay intact. Reuse the off-policy dropout streams and reject stochastic DPPO actors. No new dependency, action space, solver or training rule.
 
+## Phase 7 decisions
+
+- D34. Limit discrete execution to the opt-in `DecodedDPPOAgent` with the existing `matched_gaussian` transition law. Its positive variance and matching conditional scores include the last step. The [derivation](ALGORITHMS.md#phase-7-derivation-for-decoded-dppo) preserves the latent DPPO surrogate and state-only critic. The FlowRL default continues to be available for continuous DPPO.
+- D35. Use a fixed lowest-index argmax for unordered categories and explicit scalar thresholds for naturally ordered ranks. Decode the raw endpoint once for execution. Retain the float32 endpoint, chain and frozen transition scores alongside the separate int32 execution record. Reject inconsistent records before updates. Save the decoder and configuration in schema 1 under distinct types.
+- D36. Leave all six off-policy algorithms continuous-only. DPMD and QVPO would need additional justification of critic and regularizer semantics. The other four face gradient or energy-measure issues. See [the assessment](ALGORITHMS.md#why-the-other-agents-remain-continuous). No discrete diffusion or surrogate gradients.
+
 ## Open (resolve before relevant work; do not block unrelated phases)
 - Confirm final package name and release licensing with the owner before a release. Retain the upstream notices.
 - Broader Python and accelerator support and a release dependency lock.
@@ -62,7 +68,7 @@ This record supersedes earlier exploratory plans. It is intentionally about this
 - Any change to the retained DACER target selection or QSM/iDEM exploration keys requires owner review. Broader numerical coverage of the five integrations. The default DPPO mismatch is retained explicitly for source compatibility.
 - Additional sampler and prediction combinations require independent validation. Phase 2 covers only DDPM epsilon prediction.
 - Whether to extend the parameter-only model contract to mutable collections in future work.
-- Whether DPPO can support a simple discrete decoder without altered learning law and validated data/entropy semantics. Others remain continuous-only unless independently justified. No mandatory discrete support milestone.
+- Extending discrete execution beyond the two fixed DPPO maps, including grouped or learned decoding, requires separate justification, owner approval and tests.
 - Any benchmark projects, environment selections, metrics and comparison baselines belong to later separate work, not the core plan.
 
 [ROADMAP.md](ROADMAP.md) separates implementation, verification and owner acceptance.

@@ -8,6 +8,14 @@
 - License: MIT, copyright (c) 2022 typoverflow. Full exact notice in THIRD_PARTY_NOTICES.md. Check source headers and transitive third-party notices before import. Keep attribution and record the original paths plus modifications.
 - Phase 1 fetched the exact commit by SHA over Git HTTPS, checked out detached HEAD, verified a clean checkout and ran `git fsck --full`. The root tree is `6624db395c50dd32a0d121029b8ddf6ae7fc307d` (242 tracked files). The committer time matches the pin. The upstream package identifies itself as 0.2.0.
 
+## Phase 7 decoded DPPO
+
+The [decoder derivation](ALGORITHMS.md#phase-7-derivation-for-decoded-dppo), deterministic maps and execution validation are local additions. Rechecked the pinned [FlowRL DPPO source](https://github.com/typoverflow/flow-rl/blob/bae22f4cad3f9ce0a220aceb877b0e979de89808/flowrl/agent/online/dppo.py#L125-L205) (blob `8f299f0f8ccf6eddc987665ccd8bfeffa10f4d6a`) and the [authors' surrogate](https://github.com/irom-princeton/dppo/blob/cc7234ad7ff39a8f32de3af903606723a16f0648/model/diffusion/diffusion_ppo.py#L84-L161). Both use denoising transitions and state values. The authors clamp and average coordinate scores. FlowRL has an approximate final score. Neither source establishes the decoder extension.
+
+Phase 7 relies on the [Phase 2 matched sampler and scoring rules](#phase-2-comparisons). The new interface calls the existing continuous DPPO sampler, stores its scores and verifies the decoded execution on the host. The same update kernel consumes latent chain pairs, recorded behavior scores, outcomes and observations. The equivalence reference in [the new tests](tests/test_decoded_dppo.py) is the local matched DPPO implementation. The original FlowRL regression cases remain separate.
+
+Rechecked the pinned DPMD and QVPO agent blobs `9485263a7f06b1d3d7fc4c4d4ecf381cf6d4b10c` and `129950f68c086a6ad2eb64f6a14d2b2d3e516861` against the [DPMD author update](https://github.com/mahaitongdae/diffusion_policy_online_rl/blob/a50cf41167b8d1ce89487f00684ac4d4691b090d/relax/algorithm/dpmd.py#L110-L151) and [QVPO author update](https://github.com/wadx2019/qvpo/blob/7f9d9b31274014f6c6d409371874e79733bee26e/agent/qvpo.py#L256-L304). The DPMD author version uses a continuous noise entropy approximation. The QVPO author version augments with uniform continuous actions. Neither resolves the [category-level assumptions](ALGORITHMS.md#why-the-other-agents-remain-continuous). No new source extraction, dependency or license change.
+
 ## Phase 6 predictor extensions
 
 Rechecked the pinned [DDPM backbone](https://github.com/typoverflow/flow-rl/blob/bae22f4cad3f9ce0a220aceb877b0e979de89808/flowrl/flow/ddpm.py#L70-L96) in `flowrl/flow/ddpm.py` (blob `715f8770dce2d47e93cde746137fbe162a9fdb99`) and the `flowrl/module` inventory. The pin embeds time and observations, concatenates them with the noisy action and applies the injected noise predictor. Neither requested architecture is in that inventory.

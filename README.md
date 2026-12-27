@@ -2,7 +2,7 @@
 
 A standalone Python/JAX library for online reinforcement learning with **continuous diffusion policies**. The library provides algorithms and reusable mathematical, neural-network and state/data components. Applications own environments, collection loops, experiment budgets, evaluation and benchmarking.
 
-**Phase 6 implemented.** Choose a [conditional 1D U-Net or transformer](#conditional-vector-denoisers) for continuous vector epsilon prediction. Existing network defaults and agent interfaces remain available. See the [CPU verification record](ROADMAP.md#phase-6-verification-record) and [method differences](UPSTREAM.md#phase-4-cross-checks).
+**Phase 7 implemented.** All seven algorithms retain continuous diffusion and continuous-action defaults. [Decoded DPPO](#decoded-dppo) can execute a single discrete category through a fixed decoder. See the [derivation](ALGORITHMS.md#phase-7-derivation-for-decoded-dppo), [CPU checks](ROADMAP.md#phase-7-verification-record) and [source differences](UPSTREAM.md#phase-7-decoded-dppo).
 
 **Known limits.** The pinned [DACER sample selection](ALGORITHMS.md#dacer) depends on batch order. QSM and iDEM retain FlowRL's exploration key reuse. QVPO retains the pin's [0,1) uniform augmentation. These distinctions matter when comparing with the papers.
 
@@ -64,6 +64,36 @@ restored = QSMAgent.load_checkpoint("learner.ckpt")
 ```
 
 Only request clipping when the application calls for it. Conversion is explicit. For DPPO, keep the raw endpoint and original sampling metadata in the rollout even if execution uses a transformed action. Save caller-owned replay, rollout data and RNGs separately. See [optimizer options](DESIGN.md#optimizer-settings), [action coordinates](DESIGN.md#action-coordinates) and [checkpoint requirements](DESIGN.md#learner-checkpoints), including how to supply custom modules.
+
+## Decoded DPPO
+
+Use `ArgmaxDecoder(N)` for N unordered categories. For naturally ordered ranks only, use `OrdinalBins(thresholds=(-.5, .5))` to define three intervals on a single scalar. Choose the cuts explicitly. Both decoders require the matched Gaussian transition law, including its stochastic final step.
+
+```python
+import jax.numpy as jnp
+from diffusion_rl import (
+    ArgmaxDecoder, DecodedDPPOAgent, DecodedDPPOConfig, DPPODiffusionConfig, OrdinalBins,
+)
+
+decoder = ArgmaxDecoder(3)
+cfg = DecodedDPPOConfig(
+    decoder=decoder, actor_lr=.001, critic_lr=.001,
+    critic_hidden_dims=(16,), critic_activation="elu",
+    gamma=.99, gae_lambda=.95, gamma_denoising=.99, clip_epsilon=.2,
+    value_loss_coef=1., use_clipped_value_loss=True, normalize_advantage=True,
+    num_minibatches=1, num_epochs=1, max_grad_norm=1.,
+    diffusion=DPPODiffusionConfig(
+        hidden_dims=(16,), activation="mish", time_dim=4, steps=2,
+        clip_sampler=True, x_min=-1., x_max=1., noise_schedule="cosine",
+        transition_mode="matched_gaussian", min_logprob_denoising_std=.1,
+    ),
+)
+agent = DecodedDPPOAgent(obs_dim=4, act_dim=decoder.latent_dim, cfg=cfg, seed=0)
+latent, extras = agent.sample_actions(jnp.zeros((2, 4), dtype=jnp.float32))
+categories = extras["executed_actions"]  # int32 [2,1], zero-based
+```
+
+Execute `categories`. Keep `latent` in `RolloutBatch.actions`, stack every metadata field over time and pair each row with the outcome of the category actually executed. Discard a rollout if the caller substituted actions. The optimizer still scores continuous reverse transitions. The returned scores cannot be used as category probabilities. See the [rollout contract](DESIGN.md#decoded-dppo) and [tested update examples](tests/test_decoded_dppo.py).
 
 ## Choosing networks
 

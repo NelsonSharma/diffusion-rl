@@ -1,6 +1,6 @@
 # Development roadmap, gates and status
 
-**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phases 3 and 4 accepted** on main at `aa57a12` and `bf7e5cf` respectively. **Phase 5 implemented on main** at `b26f7a9` and used as the owner-designated baseline for Phase 6. **Phase 6 implemented** with authorization for a direct push to main. This records implementation separately from owner review. No release or Phase 7 work.
+**Phase 1 accepted.** The owner reviewed and merged [PR #1](https://github.com/NelsonSharma/diffusion-rl/pull/1) into main at `5c9f15a`. **Phase 2 accepted by the owner** on main at `bf5e2c0`. **Phases 3 and 4 accepted** on main at `aa57a12` and `bf7e5cf` respectively. **Phase 5 implemented on main** at `b26f7a9` and used as the owner-designated baseline for Phase 6. **Phase 6 implemented on main** at `7de913f`. **Phase 7 implemented** with owner authorization for direct integration on main. This records implementation separately from owner review. No release or deferred work.
 
 Work in small commits/PRs with acceptance checks. Do not move to speculative features before continuous core parity. The following phases are guidelines, not an instruction to implement all work in a single task.
 
@@ -106,19 +106,29 @@ Gate: clean import in a simulator-free CPU Python environment; provenance and th
 - Limits include fixed-width vector inputs, action ordering assumptions and quadratic attention memory. No image or sequence interface, performance claim, accelerator validation or change to the [known method differences](ALGORITHMS.md#phase-4-update-contracts).
 
 ## Phase 7 — Optional discrete compatibility research
-- [ ] Assess DPPO latent continuous action + deterministic decoder (argmax for unordered categories; scalar bins only for ordinal) for exact stochastic chain update and reward semantics; document derivation and limitations before implementation.
-- [ ] Preserve latent samples, executed actions and chain metadata; independent tests including unsupported configuration errors.
-- [ ] Investigate DPMD/QVPO only if original objective/critic/regularization can remain meaningful without substantial new assumptions. Do not force DACER/QSM/iDEM/SDAC across gradient or entropy issues.
-Gate: approve only independently justified and tested algorithms/decoders; do not require any discrete support for continuous release. No ST/Gumbel, artificial gradients or discrete diffusion as a shortcut. Do not change established algorithm silently. Stop here if adaptation requires new research; ask owner.
+- [x] Document [the latent-chain derivation and limits](ALGORITHMS.md#phase-7-derivation-for-decoded-dppo) before implementation. Retain exact matched Gaussian transition scores and use the rewards of the executed categories.
+- [x] Add opt-in [decoded DPPO](DESIGN.md#decoded-dppo) for one unordered category or ordinal rank. Preserve latent samples, execution records and chain metadata. Test both decoders and reject unsupported configurations.
+- [x] [Assess the six off-policy methods](ALGORITHMS.md#why-the-other-agents-remain-continuous). Keep them continuous-only. No change to critics, entropy, gradients or discrete diffusion scope.
+
+**Gate limited to two deterministic maps and matched DPPO.** Further adaptations require separate review and research. The original continuous implementation remains the default. No categorical likelihood claim, discrete diffusion, straight-through gradient or Gumbel relaxation.
+
+### Phase 7 verification record
+
+- Started from verified GitHub main `7de913f`. The focused baseline passed **35 tests** covering DPPO, configuration, interfaces and isolated import. Rechecked [FlowRL and author code](UPSTREAM.md#phase-7-decoded-dppo). Recorded the derivation in `b513979` before implementation. See [D34–D36](DECISIONS.md#phase-7-decisions).
+- [14 focused tests](tests/test_decoded_dppo.py) passed with warnings treated as errors. Tests include argmax ties, ordinal boundaries, float32 threshold ordering, shape and dtype checks, unsupported agents, incompatible configuration and rejection of missing, inconsistent or stale records. For both maps, fixed-key Gaussian draws reproduced analytic category probabilities and score derivatives within absolute tolerances of 0.01 and 0.015.
+- Synthetic updates used the executed category to pick the reward. For both maps the CPU tests matched continuous DPPO exactly on raw samples, chain metadata, update metrics, actor and critic state including optimizer slots. They preserved the recorded scores and rejected stale rollouts. These comparisons use matched continuous DPPO, independent of the pinned FlowRL regression tests.
+- In a clean base-wheel environment without scikit-learn, pytest or simulators, the [README example](README.md#decoded-dppo) initialized. Separate Python processes saved and restored a trained learner for each decoder. All 75 compared leaves per decoder matched exactly across the next sample, metadata, metrics, model state and RNG.
+- **172 tests passed** on Linux x86-64 CPU, CPython 3.11.18 and JAX 0.5.3 with `python -I -m pytest -q -W error` from the extracted source archive against the installed wheel. Both clean installations passed `uv pip check`. All 37 external test-environment packages matched the [CPU constraints](constraints-cpu.txt). The archived modules, source tests and both license notices matched the repository. No new dependencies.
+- Limitations include application-controlled execution, ordinal meaning and behavior identity, finite-precision tail behavior and the existing DPPO surrogate approximations. No category-level PPO equivalence, performance, GPU, grouped-action or release claim.
 
 ## Deferred explicitly
 DIPO/DIME and further online diffusion approaches only on request. No benchmark projects, experiment scripts, environment-specific hyperparameters, conventional baselines, training curves, execution budgets, simulator setup or benchmark results in the core. Downstream benchmark design/implementation is a separate repository/task after owner approval.
 
 ## Global acceptance checklist
 - [x] Only diffusion-online agents exported, no benchmark dependencies or conventional agents.
-- [ ] Mathematical fidelity tracked to upstream and paper; unsupported action/model/solver combinations fail clearly.
-- [ ] Model roles/backbones independent and configurable; no inert public options; custom modules documented. Phase 3 checks cover DPMD and DPPO.
-- [ ] Continuous action coordinate conventions and terminal/truncation semantics correct and tested.
-- [ ] Shape, numerical invariants, gradients, RNG, likelihood/behavior snapshot, update, serialization and import tests performed; actual failures/limits recorded.
+- [ ] Complete outstanding paper and source comparisons. Existing checks enforce unsupported action, model and solver combinations. Full DACER and QVPO paper comparisons remain open.
+- [x] Model roles and backbones independently configurable. Tested the documented custom module contracts and optional Phase 6 predictors.
+- [x] Continuous action coordinates and terminal versus truncation semantics documented and tested.
+- [x] Shape, numerical invariant, gradient, RNG, likelihood, update, serialization and import checks performed. Phase records document observed failures and limits.
 - [ ] Source provenance and license notices retained; new license decision explicit before release.
 - [ ] Worktree clean or intentionally documented, reviewed commits, README and design docs updated.
